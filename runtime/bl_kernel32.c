@@ -126,6 +126,7 @@ void bl_handle_free(uint32_t h)
 }
 
 static char game_dir[1024];
+
 static char cur_dir[260] = BL_WIN_ROOT;  // Windows form
 static uint32_t command_line;
 
@@ -273,6 +274,7 @@ int bl_path_to_host(const char *win, char *host, size_t cap)
     if (n >= cap) return 0;
     for (char *s = host + strlen(game_dir); *s; s++)
         if (*s == '\\') *s = '/';
+
     return bl_resolve_path_case(host, strlen(game_dir));
 }
 
@@ -370,9 +372,14 @@ void bl_skip_intro_movies_set(int on)
 static int intro_movie(const char *host)
 {
     size_t n = strlen(host);
-    const char *slash = strrchr(host, '/');
-    return n > 4 && !strcasecmp(host + n - 4, ".bik") && slash && slash - host >= 6 &&
-           !strncasecmp(slash - 6, "/media", 6);
+    if(n<=4||strcasecmp(host+n-4,".bik"))return 0;
+    // Only the game's media tree, not arbitrary .bik assets.
+    const char *relative=host;
+    size_t root=strlen(game_dir);
+    if(root&&!strncmp(host,game_dir,root)&&host[root]=='/')relative=host+root;
+    for(const char *p=relative;*p;p++)
+        if(*p=='/'&&!strncasecmp(p,"/media/",7))return 1;
+    return 0;
 }
 
 uint32_t bl_k32_CreateFileA_c(uint32_t name, uint32_t access, uint32_t share, uint32_t sec, uint32_t disposition,
@@ -386,6 +393,7 @@ uint32_t bl_k32_CreateFileA_c(uint32_t name, uint32_t access, uint32_t share, ui
     }
     // BinkOpen then fails, and the engine goes on to the next movie, then the menu.
     if (intro_movie(host) && bl_skip_intro_movies()) {
+        fprintf(stderr,"[movies] skipped %s\n",strrchr(host,'/')+1);
         bl_set_last_error(BL_ERROR_FILE_NOT_FOUND);
         return BL_INVALID_HANDLE;
     }

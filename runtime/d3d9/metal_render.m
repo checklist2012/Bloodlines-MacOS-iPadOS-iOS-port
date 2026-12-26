@@ -152,6 +152,8 @@
 #import <objc/runtime.h>
 
 #include <ctype.h>
+#include <errno.h>
+#include <time.h>
 #include <mach/mach_time.h>
 #include <math.h>
 #include <pthread.h>
@@ -11563,14 +11565,17 @@ void d3d_render_read_back(struct obj *rt)
 // the time between the game's frames later, so the two are evenly spaced however fast the
 // game runs. Each picture stays up at least its hold when the screen's refresh is a whole
 // multiple of the cap (paced_present).
+#if TARGET_OS_IOS
+#define SHOWN_SLOTS 2  // less display queue latency and memory on iPad
+#else
 #define SHOWN_SLOTS 3
-struct shown_job { int slot, n, paced; uint64_t value; double interval, hold; };
+#endif
+struct shown_job { int slot, n, paced; uint32_t generation; double interval, hold; };
 static id<MTLTexture> shown_tex[SHOWN_SLOTS][2];
 static id<MTL4CommandAllocator> shown_alloc[SHOWN_SLOTS][2];
 static _Atomic int shown_busy[SHOWN_SLOTS];  // the slot's job and its copies not yet done
 static dispatch_semaphore_t shown_free;       // slots neither being shown nor waiting to be
-static id<MTLSharedEvent> shown_event;        // each handed-over frame's value, once done on the GPU
-static uint64_t shown_value;
+static _Atomic int shown_producer[SHOWN_SLOTS]; // 0 pending, 1 complete, -1 GPU error
 static id<MTL4CommandQueue> shown_queue;
 static id<MTL4CommandBuffer> shown_cmd;
 static id<MTLResidencySet> shown_set;
@@ -11578,7 +11583,7 @@ static struct shown_job shown_jobs[SHOWN_SLOTS], shown_pending;  // shown_pendin
 static unsigned shown_head, shown_tail;
 static pthread_mutex_t shown_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t shown_cond = PTHREAD_COND_INITIALIZER;
-static int shown_next;  // the slot present draws into next
+static int shown_next;  // search hint; use only slots whose feedback has completed
 static uint64_t shown_wait_ns;  // the game's thread waiting for a free slot (BL_PACING_STATS)
 static _Atomic unsigned shown_count;  // pictures shown (BL_PACING_STATS)
 static int paced_present(void);
@@ -11605,17 +11610,33 @@ static void *shown_thread(void *arg)
         pthread_mutex_lock(&shown_lock);
         while (shown_head == shown_tail) pthread_cond_wait(&shown_cond, &shown_lock);
         struct shown_job j = shown_jobs[shown_head % SHOWN_SLOTS];
+        // The producer's commit feedback proves completion even if Metal
+        // rejects a background frame. An independent shared-event signal may
+        // otherwise never arrive after a failed submission.
+        while(!shown_producer[j.slot]){
+            struct timespec deadline;
+            clock_gettime(CLOCK_REALTIME,&deadline);deadline.tv_sec+=2;
+            if(pthread_cond_timedwait(&shown_cond,&shown_lock,&deadline)==ETIMEDOUT)
+                fprintf(stderr,"[metal] presentation producer still pending, slot %d\n",j.slot);
+        }
+        BOOL signaled=shown_producer[j.slot]>0;
         pthread_mutex_unlock(&shown_lock);
-        [shown_event waitUntilSignaledValue:j.value timeoutMS:5000];
+        @autoreleasepool {
         uint64_t first = 0;
-        for (int i = 0; i < j.n; i++) {
+#if TARGET_OS_IOS
+        if(j.generation!=bl_ios_generation())signaled=NO;
+#endif
+        for (int i = 0; signaled && i < j.n; i++) {
             if (i) mach_wait_until(first + shown_ticks(j.interval / 2));
             @autoreleasepool {
                 id<MTLTexture> t = shown_tex[j.slot][i];
 #if TARGET_OS_IOS
-                if (!bl_ios_active()) continue;
+                if (!bl_ios_active()||j.generation!=bl_ios_generation()) continue;
 #endif
                 id<CAMetalDrawable> d = [layer nextDrawable];
+#if TARGET_OS_IOS
+                if (!bl_ios_active()||j.generation!=bl_ios_generation()) continue;
+#endif
                 if (!i) first = mach_absolute_time();
                 if (!d || d.texture.width != t.width || d.texture.height != t.height ||
                     d.texture.pixelFormat != t.pixelFormat)
@@ -11631,7 +11652,7 @@ static void *shown_thread(void *arg)
                 shown_busy[slot]++;
                 MTL4CommitOptions *o = [MTL4CommitOptions new];
                 [o addFeedbackHandler:^(id<MTL4CommitFeedback> f) {
-                  (void)f;
+                  if(f.error)fprintf(stderr,"[metal] display copy failed: %s\n",f.error.localizedDescription.UTF8String);
                   shown_release(slot);
                 }];
                 [shown_queue waitForDrawable:d];
@@ -11648,6 +11669,7 @@ static void *shown_thread(void *arg)
         shown_head++;
         pthread_mutex_unlock(&shown_lock);
         shown_release(j.slot);
+        } // autoreleasepool
     }
     return NULL;
 }
@@ -11663,7 +11685,6 @@ static void shown_setup(void)
     if (!shown_queue || !shown_cmd || !shown_set) bl_fatal("Metal presentation resources unavailable");
     [shown_queue addResidencySet:shown_set];
     [shown_queue addResidencySet:layer.residencySet];
-    shown_event = [mtl newSharedEvent];
     shown_free = dispatch_semaphore_create(SHOWN_SLOTS);
     for (int s = 0; s < SHOWN_SLOTS; s++)
         for (int i = 0; i < 2; i++) shown_alloc[s][i] = [mtl newCommandAllocator];
@@ -11672,12 +11693,25 @@ static void shown_setup(void)
     pthread_detach(t);
 }
 
+static int shown_acquire(void)
+{
+#if TARGET_OS_IOS
+    if(!bl_ios_active())return 0;
+    return dispatch_semaphore_wait(shown_free,dispatch_time(DISPATCH_TIME_NOW,16000000))==0;
+#else
+    dispatch_semaphore_wait(shown_free,DISPATCH_TIME_FOREVER);
+    return 1;
+#endif
+}
+
 // From present: the next slot, once free, its pictures made again (every slot drained
 // first) when the size or the layer's format (HDR) changed. NULL without a window.
 static id<MTLTexture> __strong *shown_start(NSUInteger w, NSUInteger h)
 {
     if (!layer) return NULL;
 #if TARGET_OS_IOS
+    if(!bl_ios_active())return NULL;
+    uint32_t generation=bl_ios_generation();
     // UIKit layout may change the backing layer's drawable size. Presenting a
     // texture of a different size would silently discard every frame.
     if (layer.drawableSize.width != w || layer.drawableSize.height != h) {
@@ -11690,7 +11724,12 @@ static id<MTLTexture> __strong *shown_start(NSUInteger w, NSUInteger h)
     if (!shown_queue) shown_setup();
     id<MTLTexture> t = shown_tex[0][0];
     if (!t || t.width != w || t.height != h || layer_hdr != env_hdr) {
-        for (int s = 0; s < SHOWN_SLOTS; s++) dispatch_semaphore_wait(shown_free, DISPATCH_TIME_FOREVER);
+        int acquired=0;
+        while(acquired<SHOWN_SLOTS && shown_acquire())acquired++;
+        if(acquired<SHOWN_SLOTS){
+            while(acquired--)dispatch_semaphore_signal(shown_free);
+            return NULL;
+        }
         layer_format();
         [shown_set removeAllAllocations];
         MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:layer.pixelFormat
@@ -11708,12 +11747,23 @@ static id<MTLTexture> __strong *shown_start(NSUInteger w, NSUInteger h)
         for (int s = 0; s < SHOWN_SLOTS; s++) dispatch_semaphore_signal(shown_free);
     }
     uint64_t t0 = hitch_now();
-    dispatch_semaphore_wait(shown_free, DISPATCH_TIME_FOREVER);
+    if(!shown_acquire())return NULL;
     shown_wait_ns += hitch_now() - t0;
-    shown_pending.slot = shown_next;
-    shown_next = (shown_next + 1) % SHOWN_SLOTS;
-    shown_busy[shown_pending.slot] = 1;
-    return shown_tex[shown_pending.slot];
+    // Feedback callbacks may complete out of order. A semaphore counts
+    // free slots but does not identify which allocator may be reset.
+    for(int i=0;i<SHOWN_SLOTS;i++){
+        int slot=(shown_next+i)%SHOWN_SLOTS,expected=0;
+        if(!atomic_compare_exchange_strong(&shown_busy[slot],&expected,1))continue;
+        shown_producer[slot]=0;
+        shown_pending.slot=slot;
+        shown_next=(slot+1)%SHOWN_SLOTS;
+#if TARGET_OS_IOS
+        shown_pending.generation=generation;
+#endif
+        return shown_tex[slot];
+    }
+    dispatch_semaphore_signal(shown_free);
+    return NULL;
 }
 
 // From next_frame, after the commit: the slot to the present thread, with the time
@@ -11731,8 +11781,6 @@ static void shown_hand_over(void)
     j.interval = fmin(fmax(interval, least), 0.1);
     j.paced = paced_present();
     j.hold = j.n > 1 ? least / 2 : least;
-    j.value = ++shown_value;
-    [queue signalEvent:shown_event value:j.value];
     pthread_mutex_lock(&shown_lock);
     shown_jobs[shown_tail++ % SHOWN_SLOTS] = j;
     pthread_cond_signal(&shown_cond);
@@ -11747,6 +11795,7 @@ static void next_frame(void)
     int stats = gpu_stats;
     unsigned long frame = frames;
     int slot = frame_slot, pstats = gpu_pass_stats > 0;
+    int display_slot=shown_pending.n?shown_pending.slot:-1;
     MTL4CommitOptions *options = [MTL4CommitOptions new];
     [options addFeedbackHandler:^(id<MTL4CommitFeedback> b) {
       // Failed frames, counted: one a run hid that every frame after it failed too.
@@ -11761,18 +11810,32 @@ static void next_frame(void)
           sum += b.GPUEndTime - b.GPUStartTime;
           if (++n == 100) fprintf(stderr, "[gpu] %.2f ms a frame (to frame %lu)\n", sum * 10, frame), sum = 0, n = 0;
       }
+      if(display_slot>=0){
+          pthread_mutex_lock(&shown_lock);
+          shown_producer[display_slot]=b.error?-1:1;
+          pthread_cond_broadcast(&shown_cond);
+          pthread_mutex_unlock(&shown_lock);
+      }
       dispatch_semaphore_signal(sem);
     }];
     commit(options);
     if (shown_pending.n) shown_hand_over();  // the pictures present drew, to the present thread
     uint64_t t0 = hitch_now();
+#if TARGET_OS_IOS
+    while(dispatch_semaphore_wait(in_flight,dispatch_time(DISPATCH_TIME_NOW,2000000000ull)))
+        fprintf(stderr,"[metal] waiting for GPU feedback, scene active=%d generation=%u\n",bl_ios_active(),bl_ios_generation());
+#else
     dispatch_semaphore_wait(in_flight, DISPATCH_TIME_FOREVER);
+#endif
     hitch_wait_ns += hitch_now() - t0;
     frame_slot = (frame_slot + 1) % FRAMES_IN_FLIGHT;
     [allocators[frame_slot] reset];
     mtl4_end_frame(frames);
     chunk_index = chunk_used = 0;
     pass_count[frame_slot] = 0;
+#if TARGET_OS_IOS
+    bl_ios_wait_until_active();
+#endif
 }
 
 // Frame pacing. The game is capped at fps_max (its physics and scripts expect 60), but
@@ -12210,8 +12273,10 @@ void d3d_render_present(struct d3d_state *s)
             // With frame generation the picture between the last frame and this one first
             // (the present thread spaces the two).
             id<MTLTexture> __strong *shown = shown_start(back.width, back.height);
-            if (between) copy_to_shown(fg_out, shown[shown_pending.n++]);
-            copy_to_shown(back, shown[shown_pending.n++]);
+            if(shown){
+                if (between) copy_to_shown(fg_out, shown[shown_pending.n++]);
+                copy_to_shown(back, shown[shown_pending.n++]);
+            }
             static uint64_t stats_at;
             if (env_pacing_stats && frames % 600 == 0) {
                 fprintf(stderr, "[present] last 600 frames: %u with a picture between; without: %u no world, %u reset, "

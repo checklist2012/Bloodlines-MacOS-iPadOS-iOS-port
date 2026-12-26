@@ -3,10 +3,12 @@
 #include <stdatomic.h>
 #include <pthread.h>
 #include <time.h>
+#include <stdio.h>
 #include "bl_ios.h"
 #include "bl_cocoa.h"
 #include "bl_input.h"
 #include "bl_platform_keys.h"
+#include "bl_text_key.h"
 
 uint32_t bl_u32_PostMessageA_c(uint32_t h, uint32_t msg, uint32_t wp, uint32_t lp);
 void bl_window_set_cursor(uint32_t h, int32_t x, int32_t y);
@@ -17,7 +19,10 @@ void bl_gc_init(void); void bl_gc_poll(int); void bl_gc_release(void);
 
 static CAMetalLayer *surface;
 static _Atomic uint32_t width=1024, height=768, refresh=60;
-static _Atomic int active=1, captured=0;
+static _Atomic int active=1, captured=0, text_input=0, guest_running=1;
+static _Atomic uint32_t generation=1;
+static pthread_mutex_t lifecycle_lock=PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t lifecycle_cond=PTHREAD_COND_INITIALIZER;
 static uint32_t hwnd, mouse_flags;
 static unsigned char held[128], buttons[3];
 static pthread_t game_thread;
@@ -25,7 +30,7 @@ static _Atomic int ready;
 static uint64_t last_pump_ns;
 static _Atomic int look_x,look_y;
 static double look_rem_x,look_rem_y;
-enum { KEY, BUTTON, MOTION, POSITION, FOCUS };
+enum { KEY, BUTTON, MOTION, POSITION, FOCUS, TEXT, RESET };
 struct event { int type,a,b; };
 #define CAP 512
 static struct event pending[CAP];
@@ -35,6 +40,9 @@ static pthread_mutex_t qlock=PTHREAD_MUTEX_INITIALIZER;
 
 static void enqueue(int type,int a,int b) {
     pthread_mutex_lock(&qlock);
+    if(type==POSITION&&head!=tail&&pending[(head-1)%CAP].type==POSITION){
+        pending[(head-1)%CAP]=(struct event){type,a,b};pthread_mutex_unlock(&qlock);return;
+    }
     if (head-tail == CAP) { tail=head; overflow=1; }
     pending[head++ % CAP]=(struct event){type,a,b};
     pthread_mutex_unlock(&qlock);
@@ -42,8 +50,35 @@ static void enqueue(int type,int a,int b) {
 void bl_ios_attach_layer(CAMetalLayer *layer, uint32_t hz) {
     surface=layer; refresh=hz ? hz : 60;
 }
-void bl_ios_set_active(int value) { active=value; if(!value)bl_ios_set_look(0,0); enqueue(FOCUS,value,0); }
+void bl_ios_set_active(int value) {
+    pthread_mutex_lock(&lifecycle_lock);
+    if(active==!!value){pthread_mutex_unlock(&lifecycle_lock);return;}
+    active=!!value;generation++;guest_running=0;
+    bl_ios_set_look(0,0);
+    if(!value){captured=0;text_input=0;}
+    // Do not replay old taps or motion after a suspension. The focus event
+    // releases all held states on the guest thread, including a fast resume.
+    pthread_mutex_lock(&qlock);
+    tail=head;overflow=1;
+    pending[head++ % CAP]=(struct event){FOCUS,value,0};
+    pthread_mutex_unlock(&qlock);
+    pthread_cond_broadcast(&lifecycle_cond);
+    pthread_mutex_unlock(&lifecycle_lock);
+    bl_ios_audio_set_active(value);
+    fprintf(stderr,"[ios] scene %s, generation %u\n",value?"active":"inactive",generation);
+}
 int bl_ios_active(void) { return active; }
+int bl_ios_guest_running(void) { return active&&guest_running; }
+uint32_t bl_ios_generation(void) {return generation;}
+void bl_ios_wait_until_active(void) {
+    if(active)return;
+    pthread_mutex_lock(&lifecycle_lock);
+    while(!active)pthread_cond_wait(&lifecycle_cond,&lifecycle_lock);
+    pthread_mutex_unlock(&lifecycle_lock);
+    last_pump_ns=0;
+}
+void bl_ios_enqueue_text(uint8_t byte){enqueue(TEXT,byte,0);}
+void bl_ios_set_text_input(int enabled){text_input=!!enabled;bl_ios_set_look(0,0);if(enabled)enqueue(RESET,0,0);}
 int bl_ios_captured(void) { return captured; }
 void bl_ios_enqueue_key(uint16_t key,int down) { enqueue(KEY,key,down); }
 void bl_ios_enqueue_button(int b,int down) { enqueue(BUTTON,b,down); }
@@ -54,7 +89,7 @@ void bl_ios_guest_size(uint32_t *w,uint32_t *h) { *w=width; *h=height; }
 
 CAMetalLayer *bl_cocoa_open_window(uint32_t w,uint32_t h,const char *title,uint32_t window) {
     (void)title; hwnd=window; width=w; height=h;
-    game_thread=pthread_self(); ready=1; bl_gc_init();
+    game_thread=pthread_self(); ready=1; guest_running=active; bl_gc_init();
     return surface;
 }
 void bl_cocoa_set_content_size(uint32_t w,uint32_t h) { width=w; height=h; }
@@ -87,6 +122,27 @@ void bl_cocoa_key(uint16_t mac,int down) {
         return;
     }
 }
+// The UIKit keyboard supplies committed text, not simulated physical US
+// keyboard positions. Deliver one exact WM_CHAR plus the corresponding key
+// transitions, so VGUI text boxes and keyboard-driven in-game terminals work.
+static void guest_text(unsigned c) {
+    if(c==10)c=13;
+    if(c==127)c=8;
+    struct bl_text_key k=bl_text_key_for(c);
+    if(!k.vk){
+        if(c>=32&&c<=255)bl_u32_PostMessageA_c(hwnd,0x102,c,1);
+        return;
+    }
+    uint32_t lp=1|((uint32_t)k.dik<<16);
+    int temporary_shift=k.shift&&!held[kVK_Shift];
+    if(temporary_shift){bl_input_key(0x2a,1);bl_input_vk(0x10,1);}
+    bl_input_key(k.dik,1);bl_input_vk(k.vk,1);
+    bl_u32_PostMessageA_c(hwnd,0x100,k.vk,lp);
+    bl_u32_PostMessageA_c(hwnd,0x102,c,lp);
+    bl_input_key(k.dik,0);bl_input_vk(k.vk,0);
+    bl_u32_PostMessageA_c(hwnd,0x101,k.vk,lp|0xc0000000u);
+    if(temporary_shift){bl_input_key(0x2a,0);bl_input_vk(0x10,0);}
+}
 static uint32_t cursor_lp(void) {
     int32_t x,y; bl_window_get_cursor(hwnd,&x,&y);
     return ((uint32_t)x&65535)|(((uint32_t)y&65535)<<16);
@@ -118,23 +174,32 @@ int bl_cocoa_pump(void) {
     if(dt>.05)dt=.05;
     last_pump_ns=now;
     @autoreleasepool {
-        captured=active&&(bl_input_mouse_exclusive()||bl_window_cursor_hidden());
+        captured=active&&!text_input&&(bl_input_mouse_exclusive()||bl_window_cursor_hidden());
         if(!captured)bl_ios_set_look(0,0);
         struct event batch[CAP]; unsigned n=0; int lost;
         pthread_mutex_lock(&qlock);
         lost=overflow; overflow=0;
-        while(tail!=head) batch[n++]=pending[tail++ % CAP];
+        unsigned typed=0;
+        while(tail!=head){
+            struct event e=pending[tail%CAP];
+            if(e.type==TEXT&&typed>=32)break;
+            typed+=e.type==TEXT;batch[n++]=e;tail++;
+        }
         pthread_mutex_unlock(&qlock);
-        if(lost) release_all();
-        bl_input_tick((uint32_t)(NSProcessInfo.processInfo.systemUptime*1000));
+        if(lost){bl_input_release_focus();release_all();}
+        bl_input_tick((uint32_t)(now/1000000));
         for(unsigned i=0;i<n;i++) {
             struct event e=batch[i];
             if(e.type==FOCUS) {
-                if(!e.a) release_all();
+                release_all();
                 bl_u32_PostMessageA_c(hwnd,0x1c,e.a,0);
+                bl_u32_PostMessageA_c(hwnd,0x06,e.a?1:0,0);
                 bl_u32_PostMessageA_c(hwnd,e.a?0x07:0x08,0,0);
+                guest_running=e.a&&active;
             } else if(active) {
                 switch(e.type) {
+                    case RESET: bl_input_release_focus();release_all();break;
+                    case TEXT: guest_text((unsigned)e.a);break;
                     case KEY: bl_cocoa_key(e.a,e.b); break;
                     case BUTTON: bl_cocoa_button(e.a,e.b); break;
                     case MOTION: bl_cocoa_motion(e.a,e.b); break;
@@ -152,12 +217,13 @@ int bl_cocoa_pump(void) {
                 if(ix||iy)bl_cocoa_motion(ix,iy);
             }else look_rem_x=look_rem_y=0;
         }else look_rem_x=look_rem_y=0;
-        if(active) bl_gc_poll(captured);
+        static uint64_t last_pad_poll;
+        if(active&&!text_input&&now-last_pad_poll>=8333333ull){last_pad_poll=now;bl_gc_poll(captured);}
         return n!=0;
     }
 }
 void bl_cocoa_pump_if_idle(void) {
     if(!ready||!pthread_equal(game_thread,pthread_self()))return;
-    if(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)-last_pump_ns>=100000000ull)bl_cocoa_pump();
+    if(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)-last_pump_ns>=16666667ull)bl_cocoa_pump();
 }
 void bl_cocoa_script_input(unsigned long frame,uint32_t window) { (void)frame;(void)window; bl_cocoa_pump(); }

@@ -135,7 +135,18 @@ static OSStatus render(void *ref, AudioUnitRenderActionFlags *flags, const Audio
                        UInt32 frames, AudioBufferList *data)
 {
     (void)ref, (void)flags, (void)ts, (void)bus;
+#if TARGET_OS_IOS
+    // Never block a real-time callback behind a paused guest or a buffer lock.
+    if(!data->mNumberBuffers||!data->mBuffers[0].mData)return noErr;
+    if(!bl_ios_audio_render_allowed()||pthread_mutex_trylock(&lock)){
+        for(UInt32 i=0;i<data->mNumberBuffers;i++)
+            if(data->mBuffers[i].mData)memset(data->mBuffers[i].mData,0,data->mBuffers[i].mDataByteSize);
+        if(flags)*flags|=kAudioUnitRenderAction_OutputIsSilence;
+        return noErr;
+    }
+#else
     pthread_mutex_lock(&lock);
+#endif
     mix(data->mBuffers[0].mData, frames);
     pthread_mutex_unlock(&lock);
     return noErr;
@@ -148,6 +159,9 @@ static void *silent_mixer(void *arg)
     for (;;) {
         struct timespec ts = {0, 10 * 1000 * 1000};
         nanosleep(&ts, NULL);
+#if TARGET_OS_IOS
+        if(!bl_ios_active())continue;
+#endif
         pthread_mutex_lock(&lock);
         mix(scratch, 441);
         pthread_mutex_unlock(&lock);
@@ -162,14 +176,14 @@ static void start_output(void)
     // Audio plays in a window by default; BL_AUDIO=0 mutes it there, BL_AUDIO=1 enables it headless.
     if (getenv("BL_AUDIO") ? atoi(getenv("BL_AUDIO")) != 0 : getenv("BL_WINDOW") != NULL) {
         #if TARGET_OS_IOS
-        bl_ios_audio_session_start();
+        bl_ios_audio_prepare();
         AudioComponentDescription d = {kAudioUnitType_Output, kAudioUnitSubType_RemoteIO,
 #else
         AudioComponentDescription d = {kAudioUnitType_Output, kAudioUnitSubType_DefaultOutput,
 #endif
                                        kAudioUnitManufacturer_Apple, 0, 0};
         AudioComponent c = AudioComponentFindNext(NULL, &d);
-        AudioUnit unit;
+        AudioUnit unit=NULL;
         AudioStreamBasicDescription f = {OUT_RATE, kAudioFormatLinearPCM,
                                          kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, 8, 1, 8, 2, 32, 0};
         AURenderCallbackStruct cb = {render, NULL};
@@ -177,10 +191,18 @@ static void start_output(void)
             !AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &f, sizeof f) &&
             !AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb,
                                   sizeof cb) &&
-            !AudioUnitInitialize(unit) && !AudioOutputUnitStart(unit)) {
+            !AudioUnitInitialize(unit)
+#if !TARGET_OS_IOS
+            && !AudioOutputUnitStart(unit)
+#endif
+            ) {
+#if TARGET_OS_IOS
+            bl_ios_audio_attach_output(unit);
+#endif
             fprintf(stderr, "[dsound] output: default device, %d Hz stereo\n", OUT_RATE);
             return;
         }
+        if(unit){AudioUnitUninitialize(unit);AudioComponentInstanceDispose(unit);}
         fprintf(stderr, "[dsound] no output device; mixing silently\n");
     }
     pthread_t t;

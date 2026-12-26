@@ -15,7 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "bl_path_case.h"
+#include "bl_game_root.h"
 #include <sys/stat.h>
 
 #include "bl_win32.h"
@@ -33,11 +33,10 @@ int bl_boot_main(int argc, char **argv)
     int nosound = getenv("BL_IOS_NOSOUND") && !strcmp(getenv("BL_IOS_NOSOUND"), "1");
     if (argc <= 2 && nosound) cmdline = "-window -nosound";
 #endif
-    char up[4096];
-    struct stat st;
-    int n = snprintf(up, sizeof up, "%s/Unofficial_Patch", argv[1]);
-    if (argc <= 2 && n >= 0 && (size_t)n < sizeof up &&
-        bl_resolve_path_case(up, strlen(argv[1])) && stat(up, &st) == 0 && S_ISDIR(st.st_mode)) {
+    int up=bl_game_up_status(argv[1]);
+    fprintf(stderr,"[boot] Unofficial Patch: %s (%s)\n",
+            up>0?"detected":up<0?"incomplete folder":"not installed",argv[1]);
+    if (argc <= 2 && up>0) {
         cmdline = "-game Unofficial_Patch -window";
 #ifdef BL_IOS_APP
         if (nosound) cmdline = "-game Unofficial_Patch -window -nosound";
@@ -49,7 +48,7 @@ int bl_boot_main(int argc, char **argv)
         const char *heap = getenv("BL_IOS_HEAP_KIB");
         unsigned long kib = heap ? strtoul(heap, NULL, 10) : 393216;
         if (kib < 204800 || kib > 524288) kib = 393216;
-        snprintf(ios_cmdline, sizeof ios_cmdline, "%s -heapsize %lu", cmdline, kib);
+        snprintf(ios_cmdline, sizeof ios_cmdline, "%s -novid -heapsize %lu", cmdline, kib);
         cmdline = ios_cmdline;
     }
 #else

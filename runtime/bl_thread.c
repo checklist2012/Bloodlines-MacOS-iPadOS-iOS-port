@@ -90,9 +90,13 @@ uint32_t bl_k32_GetCurrentThreadId_c(void);
 
 uint32_t bl_k32_EnterCriticalSection_c(uint32_t cs)
 {
-    uint64_t start=long_wait_begin();
-    pthread_mutex_lock(cs_get(cs));
-    long_wait_end(start,"EnterCriticalSection",cs,INFINITE,0);
+    pthread_mutex_t *mutex=cs_get(cs);
+    // Most critical sections are uncontended. Avoid timing all of them.
+    if(pthread_mutex_trylock(mutex)){
+        uint64_t start=long_wait_begin();
+        pthread_mutex_lock(mutex);
+        long_wait_end(start,"EnterCriticalSection",cs,INFINITE,0);
+    }
     U32(cs + 8) += 1;
     U32(cs + 12) = bl_k32_GetCurrentThreadId_c();
     return 0;

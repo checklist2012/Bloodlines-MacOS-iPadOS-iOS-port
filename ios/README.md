@@ -1,6 +1,6 @@
 # Experimental iPadOS target (A16, iPadOS 27.0.1)
 
-This branch is an experimental iPad port. The D3 build has reached the game menu and character-creation map on an A16 iPad; D4 changes still require device verification. No translated game code or assets are included. Keep all generated binaries and game data private and obey the upstream project's terms. The upstream macOS target remains the default.
+This branch is an experimental iPad port. The D3 build has reached the game menu and character-creation map on an A16 iPad; D4 has been reported working on device; D5 changes still require device verification. No translated game code or assets are included. Keep all generated binaries and game data private and obey the upstream project's terms. The upstream macOS target remains the default.
 
 ## On your Mac
 Install Xcode with a device SDK that supports iPadOS 27.0.1 and select it using xcode-select. Install Homebrew LLVM and LDC. Python 3 is required for translation.
@@ -41,10 +41,10 @@ sh tools/build_ios.sh "/path/to/your/supported/GOG/Bloodlines"
 ```
 Never commit certificates, profiles or generated IPAs. Enable Developer Mode for development installation if requested by iPadOS. No JIT, jailbreak, TrollStore, private entitlements or debug-assisted execution is required by this design.
 
-In Files → On My iPad → Bloodlines, create `Game` and copy the original game data so `Game/Vampire` exists, preserving the original directory layout. Start the app. In play, touch the left half for a floating movement stick and the right half for a floating look stick; both disappear on release. The WASD toggle shows the old movement buttons; Inv sends I. Menu touches retain absolute pointer control. Other action buttons and controller mapping remain. The game uses a UIKit-managed Metal layer and a RemoteIO audio backend candidate. Saving is routed to Documents/Saves; keep app data backed up.
+In Files → On My iPad → Bloodlines, copy the original game data into `Game` (or `Games`) so `Vampire` and the optional `Unofficial_Patch` mod tree sit beside each other. One extra enclosing directory is supported. The launcher reports whether UP data was found; an empty patch folder or save overlay is not a patch installation. Start the app. In play, touch the left half for a floating movement stick and the right half for a floating look stick; both disappear on release. The WASD toggle shows the old movement buttons; Inv sends I. Menu touches retain absolute pointer control. Other action buttons and controller mapping remain. Tap the in-game text field first, then **Keys** in the top-right to open the iPad keyboard for character names, game terminals and codes; use the accessory Enter or Done to submit or hide it. Text is Windows ANSI (ASCII and Windows-1252); unsupported Unicode is not transmitted. The game owns the text field, so the keyboard is opened manually rather than by guessing VGUI focus. The game uses a UIKit-managed Metal layer and a RemoteIO audio backend candidate. Saving is routed to Documents/Saves; keep app data backed up.
 
 The compatibility startup defaults to `-nosound`, skips the intro movies,
-and switches off desktop-oriented shader prefetch, effects and frame pacing. D4 also disables temporal scaling and per-character motion history, skips the disabled compass map scan, caches font metrics and records waits longer than one second.
+and switches off desktop-oriented shader prefetch, effects and frame pacing. D5 drops stale presentation jobs across scene changes, pauses the guest at a completed frame boundary and restarts RemoteIO when active. Audio is gated until the guest processes focus again. D4 also disables temporal scaling and per-character motion history, skips the disabled compass map scan, caches font metrics and records waits longer than one second.
 Enable the experimental audio switch before Start to test sound separately.
 The startup also tries `-heapsize 393216` (384 MiB; engine support is not yet
 verified). An optional plain-text `heap-kib.txt` in Documents overrides this

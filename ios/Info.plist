@@ -4,10 +4,10 @@
   <key>CFBundleExecutable</key><string>Bloodlines</string>
   <key>CFBundleIdentifier</key><string>org.local.bloodlines.runtime</string>
   <key>CFBundleName</key><string>Bloodlines</string>
-  <key>CFBundleDisplayName</key><string>Bloodlines D4</string>
+  <key>CFBundleDisplayName</key><string>Bloodlines D5</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>4</string>
-  <key>CFBundleShortVersionString</key><string>0.1.3</string>
+  <key>CFBundleVersion</key><string>5</string>
+  <key>CFBundleShortVersionString</key><string>0.1.4</string>
   <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
   <key>MinimumOSVersion</key><string>26.0</string>
   <key>UIDeviceFamily</key><array><integer>2</integer></array>

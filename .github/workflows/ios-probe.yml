@@ -40,6 +40,12 @@ jobs:
         run: |
           clang -Wall -Wextra -Werror -I runtime tests/thumbstick.c -lm -o "$RUNNER_TEMP/thumbstick"
           "$RUNNER_TEMP/thumbstick"
+      - name: Test UP discovery and text input
+        run: |
+          clang -Wall -Wextra -Werror -I runtime tests/game_root.c -o "$RUNNER_TEMP/game-root"
+          "$RUNNER_TEMP/game-root"
+          clang -Wall -Wextra -Werror -I runtime tests/text_key.c -o "$RUNNER_TEMP/text-key"
+          "$RUNNER_TEMP/text-key"
       - name: Test DXT texture fallback
         run: |
           clang -Wall -Wextra -Werror -I runtime/d3d9 tests/dxt_decode.c -o "$RUNNER_TEMP/dxt-decode"

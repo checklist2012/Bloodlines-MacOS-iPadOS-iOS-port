@@ -6,7 +6,7 @@
 #include <os/proc.h>
 #include "bl_file_log.h"
 #include "bl_ios.h"
-#include "bl_path_case.h"
+#include "bl_game_root.h"
 #include "bl_platform_keys.h"
 #include "bl_thumbstick.h"
 
@@ -38,11 +38,34 @@ static void *game_worker(void *arg) {
     }
     return NULL;
 }
+// Prefer the expected Game folder, but accept Games or one directory nested
+// inside either (a common Files copy operation). Prefer a valid UP tree if
+// multiple candidates exist; never copy or modify game data.
+static NSString *find_game_root(NSString *docs) {
+    NSFileManager *fm=NSFileManager.defaultManager;
+    NSMutableArray<NSString *> *candidates=[NSMutableArray new];
+    for(NSString *name in @[@"Game",@"Games"]){
+        NSString *base=[docs stringByAppendingPathComponent:name];
+        if(bl_game_root_valid(base.fileSystemRepresentation))[candidates addObject:base];
+        NSArray<NSString *> *children=[[fm contentsOfDirectoryAtPath:base error:nil]
+                                      sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+        for(NSString *child in children){
+            if([child hasPrefix:@"."])continue;
+            NSString *path=[base stringByAppendingPathComponent:child];
+            if(bl_game_root_valid(path.fileSystemRepresentation))[candidates addObject:path];
+        }
+    }
+    for(NSString *path in candidates)if(bl_game_up_status(path.fileSystemRepresentation)>0)return path;
+    return candidates.firstObject;
+}
+
 @interface BLControls : UIView @end
 
-@interface BLGameView : UIView
+@interface BLGameView : UIView <UIKeyInput>
 - (void)syncInputMode;
 - (void)resetInput;
+- (void)toggleKeyboard;
+- (void)closeKeyboard;
 - (BOOL)movementKey:(NSInteger)key down:(BOOL)down;
 @end
 @implementation BLGameView {
@@ -51,8 +74,52 @@ static void *game_worker(void *arg) {
     CGPoint _origins[2];
     unsigned _stickMask, _buttonMask, _sentMask;
     BOOL _playing;
+    UIToolbar *_keyboardBar;
 }
 + (Class)layerClass { return CAMetalLayer.class; }
+- (BOOL)canBecomeFirstResponder { return YES; }
+- (BOOL)hasText { return YES; } // allow backspace even though the game owns the text
+- (UIKeyboardType)keyboardType { return UIKeyboardTypeASCIICapable; }
+- (UITextAutocorrectionType)autocorrectionType { return UITextAutocorrectionTypeNo; }
+- (UITextSpellCheckingType)spellCheckingType { return UITextSpellCheckingTypeNo; }
+- (UITextAutocapitalizationType)autocapitalizationType { return UITextAutocapitalizationTypeNone; }
+- (UIReturnKeyType)returnKeyType { return UIReturnKeyDefault; }
+- (BOOL)enablesReturnKeyAutomatically { return NO; }
+- (void)insertText:(NSString *)text {
+    // Match the Windows ANSI path used by the game. Do not retain or log
+    // names, passwords or codes entered into the software keyboard.
+    NSData *data=[text dataUsingEncoding:NSWindowsCP1252StringEncoding allowLossyConversion:NO];
+    const uint8_t *bytes=data.bytes;
+    for(NSUInteger i=0;i<MIN(data.length,256);i++)bl_ios_enqueue_text(bytes[i]);
+}
+- (void)deleteBackward { bl_ios_enqueue_text(8); }
+- (void)keyboardTab { bl_ios_enqueue_text(9); }
+- (void)keyboardReturn { bl_ios_enqueue_text(13); }
+- (UIView *)inputAccessoryView {
+    if(!_keyboardBar){
+        _keyboardBar=[[UIToolbar alloc] initWithFrame:CGRectMake(0,0,320,44)];
+        UIBarButtonItem *tab=[[UIBarButtonItem alloc] initWithTitle:@"Tab" style:UIBarButtonItemStylePlain target:self action:@selector(keyboardTab)];
+        UIBarButtonItem *enter=[[UIBarButtonItem alloc] initWithTitle:@"Enter" style:UIBarButtonItemStylePlain target:self action:@selector(keyboardReturn)];
+        UIBarButtonItem *space=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
+        UIBarButtonItem *done=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closeKeyboard)];
+        _keyboardBar.items=@[tab,enter,space,done];
+    }
+    return _keyboardBar;
+}
+- (void)toggleKeyboard {
+    if(self.isFirstResponder){[self closeKeyboard];return;}
+    [self resetInput];bl_ios_set_text_input(1);
+    if(![self becomeFirstResponder])bl_ios_set_text_input(0);
+}
+- (void)closeKeyboard {
+    if(self.isFirstResponder)[self resignFirstResponder];
+    bl_ios_set_text_input(0);
+}
+- (BOOL)resignFirstResponder {
+    BOOL ok=[super resignFirstResponder];
+    if(ok)bl_ios_set_text_input(0);
+    return ok;
+}
 - (void)sendPosition:(CGPoint)p {
     uint32_t w,h; bl_ios_guest_size(&w,&h);
     if(self.bounds.size.width<=0 || self.bounds.size.height<=0) return;
@@ -104,7 +171,7 @@ static void *game_worker(void *arg) {
     _stickMask=_buttonMask=0;[self publishMovement];bl_ios_set_look(0,0);
 }
 - (void)syncInputMode {
-    BOOL playing=bl_ios_active()&&bl_ios_captured();
+    BOOL playing=bl_ios_active()&&bl_ios_captured()&&!self.isFirstResponder;
     if(playing!=_playing||!bl_ios_active()){[self resetInput];_playing=playing;}
 }
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -139,10 +206,13 @@ static void *game_worker(void *arg) {
 @end
 
 @interface BLController : UIViewController
+- (void)sceneResign;
+- (void)sceneResume;
 @end
 @implementation BLController {
     BLGameView *_game;
     UILabel *_status;
+    NSString *_gameRoot;
     UIButton *_start;
     UISwitch *_audio;
     UILabel *_audioLabel;
@@ -179,7 +249,33 @@ static void *game_worker(void *arg) {
         [_audioLabel.centerYAnchor constraintEqualToAnchor:_audio.centerYAnchor],
         [_audioLabel.trailingAnchor constraintEqualToAnchor:_audio.leadingAnchor constant:-12]
     ]];
+    [self refreshGameStatus];
 }
+- (void)refreshGameStatus {
+    if(_started)return;
+    NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    _gameRoot=find_game_root(docs);
+    if(!_gameRoot){
+        _status.text=@"Copy your game folder into Files → On My iPad → Bloodlines → Game. Vampire and Unofficial_Patch should be beside each other.";
+        return;
+    }
+    int up=bl_game_up_status(_gameRoot.fileSystemRepresentation);
+    NSString *patch=up>0?@"Unofficial Patch detected":up<0?@"Unofficial Patch folder incomplete — base game":@"Unofficial Patch not found — base game";
+    NSString *relative=[_gameRoot substringFromIndex:MIN(docs.length+1,_gameRoot.length)];
+    _status.text=[NSString stringWithFormat:@"%@\n%@\nLog: vamplog.txt",patch,relative];
+}
+- (void)sceneResign {
+    [_game closeKeyboard];[_game resetInput];
+    _layoutTimer.paused=YES;
+}
+- (void)sceneResume {
+    if(!_started){[self refreshGameStatus];return;}
+    [_game resetInput];
+    uint32_t w,h;bl_ios_guest_size(&w,&h);
+    ((CAMetalLayer*)_game.layer).drawableSize=CGSizeMake(w,h);
+    [self relayout];_layoutTimer.paused=NO;
+}
+- (void)keyboardToggle:(UIButton*)sender { (void)sender;[_game toggleKeyboard]; }
 - (void)down:(UIButton*)b { if([_game movementKey:b.tag down:YES])return; if(b.tag>=1000)bl_ios_enqueue_button((int)b.tag-1000,1);else bl_ios_enqueue_key((uint16_t)b.tag,1); }
 - (void)up:(UIButton*)b { if([_game movementKey:b.tag down:NO])return; if(b.tag>=1000)bl_ios_enqueue_button((int)b.tag-1000,0);else bl_ios_enqueue_key((uint16_t)b.tag,0); }
 - (UIButton*)control:(NSString*)title tag:(NSInteger)tag {
@@ -223,7 +319,8 @@ static void *game_worker(void *arg) {
     CGFloat size=48,gap=6,pad=22;
     NSUInteger i=0;
     for(UIView *b in _controls.subviews){
-        if(i==14){b.frame=CGRectMake(pad,pad,64,36);break;}
+        if(i==14){b.frame=CGRectMake(pad,pad,64,36);i++;continue;}
+        if(i==15){b.frame=CGRectMake(bounds.size.width-pad-64,pad,64,36);break;}
         BOOL left=i<4;
         CGFloat x=left?pad:bounds.size.width-pad-3*(size+gap);
         CGFloat y=bounds.size.height-pad-(left?2:4)*(size+gap);
@@ -245,22 +342,18 @@ static void *game_worker(void *arg) {
         _status.text=[NSString stringWithFormat:@"Cannot open vamplog.txt: %s",strerror(errno)];return;
     }
     NSSetUncaughtExceptionHandler(log_uncaught_exception);
-    fprintf(stderr,"[ios] Bloodlines diagnostics v4 | %s | iPadOS %s | physical memory %llu MiB\n",
+    fprintf(stderr,"[ios] Bloodlines diagnostics v5 | %s | iPadOS %s | physical memory %llu MiB\n",
             NSDate.date.description.UTF8String,UIDevice.currentDevice.systemVersion.UTF8String,
             (unsigned long long)(NSProcessInfo.processInfo.physicalMemory>>20));
     log_memory("Start pressed");
-    NSString *root=[docs stringByAppendingPathComponent:@"Game"];
-    fprintf(stderr,"[ios] checking game directory\n");
-    char vampire[4096];
-    int n=snprintf(vampire,sizeof vampire,"%s/Vampire",root.fileSystemRepresentation);
-    struct stat st;
-    if(n<0||(size_t)n>=sizeof vampire||
-       !bl_resolve_path_case(vampire,strlen(root.fileSystemRepresentation))||
-       stat(vampire,&st)||!S_ISDIR(st.st_mode)){
-        fprintf(stderr,"[ios] Game/Vampire validation failed\n");
+    NSString *root=find_game_root(docs);
+    if(!root){
+        fprintf(stderr,"[ios] no Game or Games directory containing Vampire\n");
         _status.text=@"Game/Vampire not found. Copy game data into the Game folder in Files, then try again.";return;
     }
-    fprintf(stderr,"[ios] Game/Vampire exists\n");
+    int up=bl_game_up_status(root.fileSystemRepresentation);
+    fprintf(stderr,"[ios] game root %s; Unofficial Patch %s\n",root.fileSystemRepresentation,
+            up>0?"detected":up<0?"incomplete":"not found");
     NSString *data=[docs stringByAppendingPathComponent:@"Saves"];
     NSError *saveError=nil;
     if(![[NSFileManager defaultManager] createDirectoryAtPath:data withIntermediateDirectories:YES attributes:nil error:&saveError]){
@@ -269,7 +362,7 @@ static void *game_worker(void *arg) {
     }
     _started=YES;_status.hidden=YES;_start.hidden=YES;_audio.hidden=YES;_audioLabel.hidden=YES;
     _game=[BLGameView new];_game.multipleTouchEnabled=YES;
-    CAMetalLayer *layer=(CAMetalLayer*)_game.layer;layer.opaque=YES;layer.framebufferOnly=NO;layer.allowsNextDrawableTimeout=YES;
+    CAMetalLayer *layer=(CAMetalLayer*)_game.layer;layer.opaque=YES;layer.framebufferOnly=NO;layer.allowsNextDrawableTimeout=YES;layer.maximumDrawableCount=2;
     [self.view addSubview:_game];
     // Buttons are direct siblings: blank overlay regions must pass touches through to game.
     _controls=[BLControls new];[self.view addSubview:_controls];
@@ -284,6 +377,12 @@ static void *game_worker(void *arg) {
     toggle.backgroundColor=[UIColor colorWithWhite:0 alpha:.55];toggle.layer.cornerRadius=9;toggle.alpha=.6;
     [toggle addTarget:self action:@selector(toggleWASD:) forControlEvents:UIControlEventTouchUpInside];
     [_controls addSubview:toggle];
+    UIButton *keyboard=[UIButton buttonWithType:UIButtonTypeSystem];
+    [keyboard setTitle:@"Keys" forState:UIControlStateNormal];keyboard.tintColor=UIColor.whiteColor;
+    keyboard.accessibilityLabel=@"Show or hide iPad keyboard";
+    keyboard.backgroundColor=[UIColor colorWithWhite:0 alpha:.55];keyboard.layer.cornerRadius=9;
+    [keyboard addTarget:self action:@selector(keyboardToggle:) forControlEvents:UIControlEventTouchUpInside];
+    [_controls addSubview:keyboard];
     fprintf(stderr,"[ios] attaching UIKit Metal layer\n");
     bl_ios_attach_layer(layer,(uint32_t)self.view.window.screen.maximumFramesPerSecond);
     [self relayout];
@@ -307,7 +406,7 @@ static void *game_worker(void *arg) {
     for(unsigned i=0;i<sizeof off/sizeof off[0];i++)setenv(off[i],"0",1);
     fprintf(stderr,"[ios] safe startup; sound %s, intro movies skipped\n",_audio.on?"enabled":"disabled");
     void (^completion)(int)=^(int rc){
-        [self->_game resetInput];self->_game.hidden=YES;self->_controls.hidden=YES;
+        [self->_game closeKeyboard];[self->_game resetInput];self->_game.hidden=YES;self->_controls.hidden=YES;
         [self->_layoutTimer invalidate];self->_status.hidden=NO;self->_status.text=[NSString stringWithFormat:@"Runtime finished (%d). Relaunch the app to restart.",rc];
     };
     void *session=(__bridge_retained void*)@{@"root":root,@"completion":[completion copy]};
@@ -333,8 +432,8 @@ static void *game_worker(void *arg) {
     self.window=[[UIWindow alloc] initWithWindowScene:(UIWindowScene*)scene];
     self.window.rootViewController=[BLController new];[self.window makeKeyAndVisible];
 }
-- (void)sceneWillResignActive:(UIScene*)scene { (void)scene;bl_ios_set_active(0); }
-- (void)sceneDidBecomeActive:(UIScene*)scene { (void)scene;bl_ios_set_active(1); }
+- (void)sceneWillResignActive:(UIScene*)scene { (void)scene;bl_ios_set_active(0);[(BLController*)self.window.rootViewController sceneResign]; }
+- (void)sceneDidBecomeActive:(UIScene*)scene { (void)scene;[(BLController*)self.window.rootViewController sceneResume];bl_ios_set_active(1); }
 @end
 @interface BLAppDelegate : UIResponder <UIApplicationDelegate> @end
 @implementation BLAppDelegate

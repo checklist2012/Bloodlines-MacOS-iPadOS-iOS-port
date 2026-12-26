@@ -100,6 +100,12 @@ void bl_input_mouse_button(int button, int down)
     push(KIND_MOUSE, DIMOFS_BUTTON0 + (uint32_t)button, down ? 0x80 : 0);
 }
 
+void bl_input_release_focus(void)
+{
+    memset(keys,0,sizeof keys);memset(buttons,0,sizeof buttons);
+    mouse_dx=mouse_dy=mouse_dz=0;
+    for(unsigned i=0;i<3;i++){queues[i].head=queues[i].count=0;queues[i].overflow=0;}
+}
 void bl_input_tick(uint32_t ms) { clock_ms = ms; }
 
 // --- IDirectInput8A ------------------------------------------------------------
