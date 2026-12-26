@@ -13,6 +13,7 @@
 //
 // Headless: window, Direct3D, input and sound imports are stubs or traps here.
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "bl_path_case.h"
 #include <sys/stat.h>
@@ -28,16 +29,33 @@ int bl_boot_main(int argc, char **argv)
         return 2;
     }
     const char *cmdline = argc > 2 ? argv[2] : "-window";
+#ifdef BL_IOS_APP
+    int nosound = getenv("BL_IOS_NOSOUND") && !strcmp(getenv("BL_IOS_NOSOUND"), "1");
+    if (argc <= 2 && nosound) cmdline = "-window -nosound";
+#endif
     char up[4096];
     struct stat st;
     int n = snprintf(up, sizeof up, "%s/Unofficial_Patch", argv[1]);
     if (argc <= 2 && n >= 0 && (size_t)n < sizeof up &&
-        bl_resolve_path_case(up, strlen(argv[1])) && stat(up, &st) == 0 && S_ISDIR(st.st_mode)) cmdline = "-game Unofficial_Patch -window";
+        bl_resolve_path_case(up, strlen(argv[1])) && stat(up, &st) == 0 && S_ISDIR(st.st_mode)) {
+        cmdline = "-game Unofficial_Patch -window";
+#ifdef BL_IOS_APP
+        if (nosound) cmdline = "-game Unofficial_Patch -window -nosound";
+#endif
+    }
+#ifndef BL_IOS_APP
     setvbuf(stdout, NULL, _IONBF, 0);
+#endif
+    fprintf(stderr, "[boot] command line: %s\n", cmdline);
+    fprintf(stderr, "[boot] bl_vm_init\n");
     bl_vm_init();
+    fprintf(stderr, "[boot] bl_cpu_new\n");
     void *cpu = bl_cpu_new(1u << 20);
+    fprintf(stderr, "[boot] bl_win32_init\n");
     bl_win32_init(argv[1], cmdline);
+    fprintf(stderr, "[boot] bl_loader_init\n");
     bl_loader_init();
+    fprintf(stderr, "[boot] loading launcher.dll\n");
 
     uint32_t launcher = bl_load_module("launcher.dll");
     if (!launcher) {
@@ -50,6 +68,7 @@ int bl_boot_main(int argc, char **argv)
         return 1;
     }
     uint32_t args[4] = { bl_k32_GetModuleHandleA_c(0), 0, bl_guest_strdup(cmdline), 1 /* SW_SHOWNORMAL */ };
+    fprintf(stderr, "[boot] calling LauncherMain at guest 0x%08x\n", launcher_main);
     uint32_t ret = bl_call_guest(cpu, launcher_main, BL_CDECL, 0, 4, args);
     printf("boot: LauncherMain returned %u\n", ret);
     return (int)ret;

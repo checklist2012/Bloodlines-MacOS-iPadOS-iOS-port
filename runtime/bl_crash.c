@@ -9,6 +9,8 @@
 #include <string.h>
 #include <sys/ucontext.h>
 #include <mach/arm/thread_status.h>
+#include <mach-o/dyld.h>
+#include <TargetConditionals.h>
 #include <unistd.h>
 
 #include "bl_vm.h"
@@ -37,9 +39,13 @@ static const char *sig_name(int sig)
     case SIGBUS: return "Bus error";
     case SIGILL: return "Illegal instruction";
     case SIGFPE: return "Floating point exception";
+    case SIGABRT: return "Abort";
+    case SIGTRAP: return "Trace/BPT trap";
     default: return "?";
     }
 }
+
+static uintptr_t image_base;
 
 static void report(int sig, siginfo_t *info, void *vctx)
 {
@@ -59,6 +65,18 @@ static void report(int sig, siginfo_t *info, void *vctx)
     n = add_str(line, n, " (guest 0x");
     n = add_num(line, n, addr - bl_ptrofs, 16);
     n = add_str(line, n, ")\n");
+    write(2, line, n);
+    // Raw registers and image base remain available even if symbolication or
+    // guest stack walking triggers another fault.
+    n = add_str(line, 0, "  raw pc 0x");
+    n = add_num(line, n, pc, 16);
+    n = add_str(line, n, " lr 0x");
+    n = add_num(line, n, lr, 16);
+    n = add_str(line, n, " image base 0x");
+    n = add_num(line, n, image_base, 16);
+    n = add_str(line, n, " si_code 0x");
+    n = add_num(line, n, (uint32_t)info->si_code, 16);
+    n = add_str(line, n, "\n");
     write(2, line, n);
     Dl_info pci = {0}, lri = {0};
     dladdr((void *)pc, &pci);
@@ -114,6 +132,7 @@ void bl_crash_thread_done(void)
 void bl_crash_install(void)
 {
     bl_crash_thread_init();
+    image_base = (uintptr_t)_dyld_get_image_header(0);
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = report;
@@ -122,4 +141,9 @@ void bl_crash_install(void)
     sigaction(SIGBUS, &sa, NULL);
     sigaction(SIGILL, &sa, NULL);
     sigaction(SIGFPE, &sa, NULL);
+#if TARGET_OS_IOS
+    // Metal assertions and fatal runtime checks can also terminate via abort or trap.
+    sigaction(SIGABRT, &sa, NULL);
+    sigaction(SIGTRAP, &sa, NULL);
+#endif
 }

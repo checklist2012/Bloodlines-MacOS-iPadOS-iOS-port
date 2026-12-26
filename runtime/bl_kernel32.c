@@ -17,6 +17,7 @@
 
 #include "bl_bsp.h"
 #include "bl_path_case.h"
+#include "bl_vm_commit.h"
 #include "bl_cocoa.h"
 #include "bl_win32.h"
 
@@ -353,7 +354,11 @@ uint32_t bl_k32_GetFileType_c(uint32_t h)
 }
 
 #define SKIP_INTRO_KEY "HKCU\\Software\\Troika\\Vampire\\Native"
-int bl_skip_intro_movies(void) { return bl_reg_get_dword(SKIP_INTRO_KEY, "SkipIntroMovies", 0) != 0; }
+int bl_skip_intro_movies(void)
+{
+    const char *env = getenv("BL_SKIP_INTRO");
+    return env ? atoi(env) != 0 : bl_reg_get_dword(SKIP_INTRO_KEY, "SkipIntroMovies", 0) != 0;
+}
 
 void bl_skip_intro_movies_set(int on)
 {
@@ -764,47 +769,72 @@ uint32_t bl_k32_HeapSize_c(uint32_t heap, uint32_t flags, uint32_t p)
     return bl_guest_size(p);
 }
 
-// VirtualAlloc: reservations are zeroed, 64 KiB aligned blocks of the guest heap;
-// committing inside a reservation is a no-op.
+// VirtualAlloc: reservations are 64 KiB aligned guest heap blocks. Track
+// committed 4 KiB guest pages separately: eager zeroing a large MEM_RESERVE
+// allocation can exhaust an iPad's physical-memory budget before the menu.
 #define MAX_REGIONS 1024
-static struct { uint32_t base, size, block; } regions[MAX_REGIONS];
+#define BL_MEM_COMMIT 0x1000u
+#define BL_MEM_RESERVE 0x2000u
+#define BL_MEM_DECOMMIT 0x4000u
+#define BL_MEM_RELEASE 0x8000u
+static struct { uint32_t base, size, block; uint8_t *committed; } regions[MAX_REGIONS];
 static pthread_mutex_t region_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static uint32_t virtual_alloc(uint32_t addr, uint32_t size, uint32_t type, uint32_t protect)
 {
     (void)protect;
     if (addr) {
-        for (int i = 0; i < MAX_REGIONS; i++)
-            if (regions[i].size && addr >= regions[i].base && addr - regions[i].base < regions[i].size)
-                return addr & ~0xfffu;
-        bl_set_last_error(BL_ERROR_INVALID_PARAMETER);  // fixed addresses outside our reservations
+        for (int i = 0; i < MAX_REGIONS; i++) {
+            if (!regions[i].size || addr < regions[i].base) continue;
+            uint32_t first, last;
+            if (!bl_commit_range(regions[i].size, addr - regions[i].base, size, &first, &last)) continue;
+            if (type & BL_MEM_COMMIT)
+                bl_commit_pages(G(regions[i].base), regions[i].committed, first, last, 1);
+            return addr & ~(BL_GUEST_PAGE - 1);
+        }
+        bl_set_last_error(BL_ERROR_INVALID_PARAMETER);
         return 0;
     }
-    (void)type;
-    uint32_t len = (size + 0xffffu) & ~0xffffu;  // size <= 0xffff0000: does not wrap
+    uint32_t len = (size + 0xffffu) & ~0xffffu;
     if ((uint64_t)len + 0x10000u > UINT32_MAX) { bl_set_last_error(BL_ERROR_NOT_ENOUGH_MEMORY); return 0; }
+    int i;
+    for (i = 0; i < MAX_REGIONS && regions[i].size; i++) {}
+    if (i == MAX_REGIONS) { bl_set_last_error(BL_ERROR_NOT_ENOUGH_MEMORY); return 0; }
+    uint8_t *bits = calloc((size_t)len / BL_GUEST_PAGE / 8, 1);
+    if (!bits) { bl_set_last_error(BL_ERROR_NOT_ENOUGH_MEMORY); return 0; }
     uint32_t block = bl_guest_malloc(len + 0x10000u);
-    if (!block) { bl_set_last_error(BL_ERROR_NOT_ENOUGH_MEMORY); return 0; }
+    if (!block) { free(bits); bl_set_last_error(BL_ERROR_NOT_ENOUGH_MEMORY); return 0; }
     uint32_t base = (block + 0xffffu) & ~0xffffu;
-    memset(G(base), 0, len);
-    for (int i = 0; i < MAX_REGIONS; i++)
-        if (!regions[i].size) {
-            regions[i].base = base, regions[i].size = len, regions[i].block = block;
-            return base;
-        }
-    bl_fatal("too many VirtualAlloc regions");
+    regions[i].base = base; regions[i].size = len; regions[i].block = block; regions[i].committed = bits;
+    if (type & BL_MEM_COMMIT || !(type & BL_MEM_RESERVE)) {
+        uint32_t first, last;
+        if (bl_commit_range(len, 0, size, &first, &last))
+            bl_commit_pages(G(base), bits, first, last, 1);
+    }
+    if (getenv("BL_HEAP_TRACE") && len >= (16u << 20))
+        fprintf(stderr, "[vm] VirtualAlloc %u MiB type 0x%x at 0x%08x\n", len >> 20, type, base);
+    return base;
 }
 
 static uint32_t virtual_free(uint32_t addr, uint32_t size, uint32_t type)
 {
-    (void)size;
-    if (!(type & 0x8000)) return 1;  // MEM_DECOMMIT: keep the memory
-    for (int i = 0; i < MAX_REGIONS; i++)
-        if (regions[i].size && regions[i].base == addr) {
+    for (int i = 0; i < MAX_REGIONS; i++) {
+        if (!regions[i].size || addr < regions[i].base) continue;
+        if (type & BL_MEM_RELEASE) {
+            if (addr != regions[i].base) continue;
+            free(regions[i].committed);
             bl_guest_free(regions[i].block);
             regions[i].size = 0;
             return 1;
         }
+        if (type & BL_MEM_DECOMMIT) {
+            uint32_t first, last;
+            if (!size && addr == regions[i].base) size = regions[i].size;
+            if (!bl_commit_range(regions[i].size, addr - regions[i].base, size, &first, &last)) continue;
+            bl_commit_pages(G(regions[i].base), regions[i].committed, first, last, 0);
+            return 1;
+        }
+    }
     bl_set_last_error(BL_ERROR_INVALID_PARAMETER);
     return 0;
 }
@@ -901,6 +931,7 @@ uint32_t bl_k32_GetCurrentProcessId_c(void) { return (uint32_t)getpid(); }
 
 uint32_t bl_k32_ExitProcess_c(uint32_t code)
 {
+    fprintf(stderr, "[kernel32] ExitProcess(%u)\n", code);
     fflush(stdout);
     exit((int)code);
 }

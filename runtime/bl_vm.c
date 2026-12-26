@@ -70,6 +70,9 @@ void bl_vm_init(void)
     uint64_t lo, hi;
     main_image_range(&lo, &hi);
     bl_ptrofs = (lo - LOW_GUARD) & ~(uint64_t)0xFFFF;
+    if (getenv("BL_HEAP_TRACE"))
+        fprintf(stderr, "[heap] image 0x%llx-0x%llx, guest base 0x%llx\n",
+                (unsigned long long)lo, (unsigned long long)hi, (unsigned long long)bl_ptrofs);
     if (hi - bl_ptrofs > 2 * GiB)
         bl_fatal("executable image too large for the guest window (%llu MiB)",
                  (unsigned long long)((hi - lo) >> 20));
@@ -107,7 +110,9 @@ void bl_vm_init(void)
     heap_bump = arenas[0].base;
     if (getenv("BL_HEAP_TRACE")) fprintf(stderr, "[heap] %d ranges, %llu MiB\n", narenas, (unsigned long long)(total >> 20));
 
+    if (getenv("BL_HEAP_TRACE")) fprintf(stderr, "[heap] fixing guest pointers\n");
     if (ptr_initialize_pointers) ptr_initialize_pointers(bl_ptrofs);
+    if (getenv("BL_HEAP_TRACE")) fprintf(stderr, "[heap] pointer fixups complete\n");
 }
 
 // Guest heap: size classes at quarter steps between powers of two (at most 25%
@@ -401,7 +406,7 @@ uint32_t bl_guest_strdup(const char *s)
 void bl_vm_describe(void)
 {
     _cpu *cpu = bl_thread_cpu;
-    uint64_t used = heap_bump - arenas[cur_arena].base, total = 0;
+    uint64_t used = heap_bump ? heap_bump - arenas[cur_arena].base : 0, total = 0;
     for (int i = 0; i < narenas; i++) {
         if (i < cur_arena) used += arenas[i].end - arenas[i].base;
         total += arenas[i].end - arenas[i].base;

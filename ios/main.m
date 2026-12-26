@@ -3,18 +3,36 @@
 #import <QuartzCore/CAMetalLayer.h>
 #include <pthread.h>
 #include <stdlib.h>
+#include <os/proc.h>
+#include "bl_file_log.h"
 #include "bl_ios.h"
 #include "bl_path_case.h"
 #include "bl_platform_keys.h"
 
 int bl_boot_main(int argc,char **argv);
+
+static void log_uncaught_exception(NSException *exception) {
+    fprintf(stderr,"[ios] uncaught Objective-C exception: %s: %s\n",
+            exception.name.UTF8String,exception.reason.UTF8String ?: "(none)");
+    fprintf(stderr,"[ios] exception stack: %s\n",
+            [exception.callStackSymbols componentsJoinedByString:@"\n"].UTF8String ?: "(none)");
+}
+
+static void log_memory(const char *stage) {
+    fprintf(stderr,"[ios] %s: process memory available %zu MiB\n",stage,
+            os_proc_available_memory() >> 20);
+}
+
 static void *game_worker(void *arg) {
     @autoreleasepool {
         NSDictionary *session=(__bridge_transfer NSDictionary*)arg;
         NSString *root=session[@"root"];
         void (^completion)(int)=session[@"completion"];
         char *argv[]={"Bloodlines",(char*)root.fileSystemRepresentation,NULL};
+        fprintf(stderr,"[ios] game worker entered\n");
+        log_memory("before boot");
         int rc=bl_boot_main(2,argv);
+        fprintf(stderr,"[ios] game worker returned %d\n",rc);
         dispatch_async(dispatch_get_main_queue(),^{completion(rc);});
     }
     return NULL;
@@ -67,9 +85,12 @@ static void *game_worker(void *arg) {
     BLGameView *_game;
     UILabel *_status;
     UIButton *_start;
+    UISwitch *_audio;
+    UILabel *_audioLabel;
     UIView *_controls;
     CADisplayLink *_layoutTimer;
     BOOL _started;
+    NSTimeInterval _nextMemoryLog;
 }
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
@@ -80,16 +101,23 @@ static void *game_worker(void *arg) {
     _start=[UIButton buttonWithType:UIButtonTypeSystem];
     NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
     [[NSFileManager defaultManager] createDirectoryAtPath:[docs stringByAppendingPathComponent:@"Game"] withIntermediateDirectories:YES attributes:nil error:nil];
-    _status.text=@"Local runtime build\nCopy your own supported game directory to Files → On My iPad → Bloodlines → Game, then press Start. The app expects the Vampire/ directory inside Game.";
+    _status.text=@"Local runtime build\nCopy your own supported game directory to Files → On My iPad → Bloodlines → Game, then press Start. The app expects the Vampire/ directory inside Game.\nAfter a crash, see vamplog.txt in the Bloodlines folder.";
     [_start setTitle:@"Start" forState:UIControlStateNormal];
     [_start addTarget:self action:@selector(start) forControlEvents:UIControlEventTouchUpInside];
     _start.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:_start];
+    _audio=[UISwitch new];_audio.on=NO;_audio.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:_audio];
+    _audioLabel=[UILabel new];_audioLabel.text=@"Enable game audio (experimental)";_audioLabel.textColor=UIColor.whiteColor;
+    _audioLabel.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:_audioLabel];
     [NSLayoutConstraint activateConstraints:@[
         [_status.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [_status.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:-30],
         [_status.widthAnchor constraintLessThanOrEqualToAnchor:self.view.widthAnchor multiplier:.85],
         [_start.topAnchor constraintEqualToAnchor:_status.bottomAnchor constant:20],
-        [_start.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor]
+        [_start.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [_audio.topAnchor constraintEqualToAnchor:_start.bottomAnchor constant:20],
+        [_audio.leadingAnchor constraintEqualToAnchor:self.view.centerXAnchor constant:90],
+        [_audioLabel.centerYAnchor constraintEqualToAnchor:_audio.centerYAnchor],
+        [_audioLabel.trailingAnchor constraintEqualToAnchor:_audio.leadingAnchor constant:-12]
     ]];
 }
 - (void)down:(UIButton*)b { if(b.tag>=1000)bl_ios_enqueue_button((int)b.tag-1000,1);else bl_ios_enqueue_key((uint16_t)b.tag,1); }
@@ -103,11 +131,21 @@ static void *game_worker(void *arg) {
 }
 - (void)relayout {
     if(!_game)return;
+    NSTimeInterval now=NSProcessInfo.processInfo.systemUptime;
+    if(now>=_nextMemoryLog){
+        log_memory("running");
+        _nextMemoryLog=now+5;
+    }
     uint32_t w,h;bl_ios_guest_size(&w,&h);
     CGRect bounds=self.view.bounds;
     CGFloat k=MIN(bounds.size.width/MAX(w,1),bounds.size.height/MAX(h,1));
     CGRect gameRect=CGRectMake((bounds.size.width-w*k)/2,(bounds.size.height-h*k)/2,w*k,h*k);
-    if(!CGRectEqualToRect(_game.frame,gameRect)) _game.frame=gameRect;
+    if(!CGRectEqualToRect(_game.frame,gameRect)){
+        _game.frame=gameRect;
+        // UIKit can resize its backing layer when the view changes. Keep the
+        // drawables at the guest resolution rather than the UIKit point size.
+        ((CAMetalLayer*)_game.layer).drawableSize=CGSizeMake(w,h);
+    }
     _controls.frame=bounds;
     NSArray *positions=@[@[@0,@1],@[@1,@0],@[@1,@1],@[@2,@1],@[@0,@0],@[@1,@0],@[@2,@0],@[@0,@1],@[@1,@1],@[@2,@1],@[@0,@2],@[@1,@2],@[@2,@2]];
     CGFloat size=48, gap=6, pad=22;
@@ -120,21 +158,43 @@ static void *game_worker(void *arg) {
     }
 }
 - (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews];[self relayout]; }
+- (void)didReceiveMemoryWarning {
+    [super didReceiveMemoryWarning];
+    if(_started)log_memory("MEMORY WARNING");
+}
 - (void)start {
     if(_started)return;
     NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    if(!docs){_status.text=@"Documents folder unavailable.";return;}
+    NSString *log=[docs stringByAppendingPathComponent:@"vamplog.txt"];
+    NSString *previous=[docs stringByAppendingPathComponent:@"vamplog.previous.txt"];
+    if(bl_start_file_log(log.fileSystemRepresentation,previous.fileSystemRepresentation)!=0){
+        _status.text=[NSString stringWithFormat:@"Cannot open vamplog.txt: %s",strerror(errno)];return;
+    }
+    NSSetUncaughtExceptionHandler(log_uncaught_exception);
+    fprintf(stderr,"[ios] Bloodlines diagnostics v2 | %s | iPadOS %s | physical memory %llu MiB\n",
+            NSDate.date.description.UTF8String,UIDevice.currentDevice.systemVersion.UTF8String,
+            (unsigned long long)(NSProcessInfo.processInfo.physicalMemory>>20));
+    log_memory("Start pressed");
     NSString *root=[docs stringByAppendingPathComponent:@"Game"];
+    fprintf(stderr,"[ios] checking game directory\n");
     char vampire[4096];
     int n=snprintf(vampire,sizeof vampire,"%s/Vampire",root.fileSystemRepresentation);
     struct stat st;
     if(n<0||(size_t)n>=sizeof vampire||
        !bl_resolve_path_case(vampire,strlen(root.fileSystemRepresentation))||
        stat(vampire,&st)||!S_ISDIR(st.st_mode)){
+        fprintf(stderr,"[ios] Game/Vampire validation failed\n");
         _status.text=@"Game/Vampire not found. Copy game data into the Game folder in Files, then try again.";return;
     }
+    fprintf(stderr,"[ios] Game/Vampire exists\n");
     NSString *data=[docs stringByAppendingPathComponent:@"Saves"];
-    [[NSFileManager defaultManager] createDirectoryAtPath:data withIntermediateDirectories:YES attributes:nil error:nil];
-    _started=YES;_status.hidden=YES;_start.hidden=YES;
+    NSError *saveError=nil;
+    if(![[NSFileManager defaultManager] createDirectoryAtPath:data withIntermediateDirectories:YES attributes:nil error:&saveError]){
+        fprintf(stderr,"[ios] cannot create Saves: %s\n",saveError.localizedDescription.UTF8String ?: "(unknown)");
+        _status.text=@"Cannot create Saves. See vamplog.txt.";return;
+    }
+    _started=YES;_status.hidden=YES;_start.hidden=YES;_audio.hidden=YES;_audioLabel.hidden=YES;
     _game=[BLGameView new];_game.multipleTouchEnabled=YES;
     CAMetalLayer *layer=(CAMetalLayer*)_game.layer;layer.opaque=YES;layer.framebufferOnly=NO;layer.allowsNextDrawableTimeout=YES;
     [self.view addSubview:_game];
@@ -143,13 +203,20 @@ static void *game_worker(void *arg) {
     NSArray *labels=@[@"A",@"W",@"S",@"D",@"Use",@"Jump",@"Feed",@"Fire",@"Alt",@"Menu",@"Ctrl",@"Reload",@"Tab"];
     NSInteger ids[]={kVK_ANSI_A,kVK_ANSI_W,kVK_ANSI_S,kVK_ANSI_D,kVK_ANSI_E,kVK_Space,kVK_ANSI_F,1000,1001,kVK_Escape,kVK_Control,kVK_ANSI_R,kVK_Tab};
     for(NSUInteger i=0;i<labels.count;i++)[_controls addSubview:[self control:labels[i] tag:ids[i]]];
+    fprintf(stderr,"[ios] attaching UIKit Metal layer\n");
     bl_ios_attach_layer(layer,(uint32_t)self.view.window.screen.maximumFramesPerSecond);
     [self relayout];
     _layoutTimer=[CADisplayLink displayLinkWithTarget:self selector:@selector(relayout)];[_layoutTimer addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-    setenv("BL_DATA_DIR",data.fileSystemRepresentation,1);setenv("BL_WINDOW","1",1);setenv("BL_AUDIO","1",1);
+    setenv("BL_DATA_DIR",data.fileSystemRepresentation,1);setenv("BL_WINDOW","1",1);setenv("BL_AUDIO",_audio.on?"1":"0",1);
+    setenv("BL_IOS_NOSOUND",_audio.on?"0":"1",1);
+    setenv("BL_SKIP_INTRO","1",1);
+    setenv("BL_SHADER_EARLY","0",1);setenv("BL_PREFETCH","0",1);
+    setenv("BL_PACING","0",1);setenv("BL_ANISO","1",1);
+    setenv("BL_HEAP_TRACE","1",1);setenv("BL_THREAD_TRACE","1",1);setenv("BL_LOADER_TRACE","1",1);
     setenv("BL_FPS_MAX","60",1);setenv("BL_UPSCALER","none",1);setenv("BL_UPSCALER_QUALITY","native",1);
-    const char *off[]={"BL_FRAMEGEN","BL_HDR","BL_DEEP_COLOR","BL_AO","BL_SSR","BL_GI","BL_SSIL","BL_SSS","BL_FOG","BL_SHADOWS","BL_UPSCALE","BL_REMODEL","BL_ROUND","BL_SKIN_DETAIL","BL_REBAKE","BL_FULL_TEXTURES","BL_DOF","BL_MBLUR","BL_WET","BL_MIST","BL_GLARE","BL_EXPOSURE","BL_BLOOM","BL_SHARPEN","BL_COMPASS"};
+    const char *off[]={"BL_FRAMEGEN","BL_HDR","BL_DEEP_COLOR","BL_AO","BL_SSR","BL_GI","BL_SSIL","BL_SSS","BL_FOG","BL_SHADOWS","BL_UPSCALE","BL_REMODEL","BL_ROUND","BL_SKIN_DETAIL","BL_REBAKE","BL_FULL_TEXTURES","BL_DOF","BL_MBLUR","BL_WET","BL_MIST","BL_GLARE","BL_EXPOSURE","BL_BLOOM","BL_SHARPEN","BL_COMPASS","BL_PBR","BL_DETAIL","BL_CLOTH_DETAIL","BL_RAW_MOUSE","BL_PROP_SHADOWS","BL_CONTACT","BL_PCSS","BL_HAIR_MESH"};
     for(unsigned i=0;i<sizeof off/sizeof off[0];i++)setenv(off[i],"0",1);
+    fprintf(stderr,"[ios] safe startup; sound %s, intro movies skipped\n",_audio.on?"enabled":"disabled");
     void (^completion)(int)=^(int rc){
         self->_game.hidden=YES;self->_controls.hidden=YES;
         [self->_layoutTimer invalidate];self->_status.hidden=NO;self->_status.text=[NSString stringWithFormat:@"Runtime finished (%d). Relaunch the app to restart.",rc];
@@ -157,8 +224,9 @@ static void *game_worker(void *arg) {
     void *session=(__bridge_retained void*)@{@"root":root,@"completion":[completion copy]};
     pthread_attr_t attr;pthread_attr_init(&attr);pthread_attr_setstacksize(&attr,8u<<20);
     pthread_attr_setdetachstate(&attr,PTHREAD_CREATE_DETACHED);
+    fprintf(stderr,"[ios] creating game pthread\n");
     pthread_t thread;int err=pthread_create(&thread,&attr,game_worker,session);pthread_attr_destroy(&attr);
-    if(err){CFBridgingRelease(session);completion(err);}
+    if(err){fprintf(stderr,"[ios] pthread_create failed: %d\n",err);CFBridgingRelease(session);completion(err);}
 }
 @end
 

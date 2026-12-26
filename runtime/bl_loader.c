@@ -2,6 +2,7 @@
 // loader imports on top of it, and the per-thread TIB the FS segment points at.
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
@@ -60,6 +61,8 @@ uint32_t bl_load_module(const char *name)
         return 0;
     }
     if (m->loaded) return m->handle;
+    int trace = getenv("BL_LOADER_TRACE") != NULL;
+    if (trace) fprintf(stderr, "[loader] loading %s\n", m->name);
     for (const char *const *d = m->deps; d && *d; d++) {
         if (!bl_load_module(*d)) {
             fprintf(stderr, "[loader] %s: import %s did not load\n", m->name, *d);
@@ -69,6 +72,7 @@ uint32_t bl_load_module(const char *name)
     m->handle = new_module_handle();
     m->loaded = 1;
     if (m->entry) {
+        if (trace) fprintf(stderr, "[loader] %s DllMain enter\n", m->name);
         uint32_t args[3] = { m->handle, 1, 0 };  // DLL_PROCESS_ATTACH
         if (!bl_call_guest(bl_thread_cpu, bl_h2g(m->entry), BL_STDCALL, 0, 3, args)) {
             m->loaded = 0;
@@ -77,6 +81,7 @@ uint32_t bl_load_module(const char *name)
             return 0;
         }
     }
+    if (trace) fprintf(stderr, "[loader] loaded %s (0x%08x)\n", m->name, m->handle);
     return m->handle;
 }
 

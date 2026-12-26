@@ -1,5 +1,6 @@
 // Metal 4 encoders taking the renderer's Metal 3 calls (mtl4.h).
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 #include "mtl4.h"
@@ -117,11 +118,11 @@ void mtl4_setup(id<MTLDevice> device, id<MTL4CommandQueue> queue, mtl4_upload_fn
     fragment_table = [device newArgumentTableWithDescriptor:d error:&error];
     compute_table = [device newArgumentTableWithDescriptor:d error:&error];
     if (!vertex_table || !fragment_table || !compute_table)
-        NSLog(@"Metal 4: no argument tables: %@", error), abort();
+        fprintf(stderr, "[metal] no argument tables: %s\n", error.description.UTF8String ?: "(no error)"), abort();
     MTLResidencySetDescriptor *rd = [MTLResidencySetDescriptor new];
     rd.initialCapacity = 4096;
     set = [device newResidencySetWithDescriptor:rd error:&error];
-    if (!set) NSLog(@"Metal 4: no residency set: %@", error), abort();
+    if (!set) fprintf(stderr, "[metal] no residency set: %s\n", error.description.UTF8String ?: "(no error)"), abort();
     [queue addResidencySet:set];
     cap = 4096;
     table = calloc(cap, sizeof *table);

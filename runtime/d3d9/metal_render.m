@@ -175,6 +175,7 @@
 #include "bl_cocoa.h"
 #include "bl_win32.h"
 #include "d3d9_shader.h"
+#include "bl_dxt_decode.h"
 #include "d3d9_state.h"
 
 static id<MTLDevice> mtl;
@@ -696,6 +697,18 @@ static void upload_level(id<MTLTexture> t, struct texfmt tf, struct obj *s, NSUI
                             s->width);
         [t replaceRegion:r mipmapLevel:level slice:slice withBytes:tmp bytesPerRow:row bytesPerImage:row * s->height];
         free(tmp);
+    } else if (tf.block && t.pixelFormat == MTLPixelFormatBGRA8Unorm) {
+        uint32_t row = s->width * 4;
+        size_t image = (size_t)row * s->height;
+        uint32_t depth = t.textureType == MTLTextureType3D ? s->depth : 1;
+        if (!image || !depth || image > SIZE_MAX / depth) bl_fatal("invalid DXT texture dimensions");
+        uint8_t *tmp = malloc(image * depth);
+        if (!tmp) bl_fatal("out of memory decoding DXT");
+        unsigned kind = tf.pf == MTLPixelFormatBC1_RGBA ? 1 : tf.pf == MTLPixelFormatBC2_RGBA ? 3 : 5;
+        for (uint32_t z = 0; z < depth; z++)
+            bl_dxt_decode(src + (size_t)z * s->slice, s->pitch, tmp + (size_t)z * image, s->width, s->height, kind);
+        [t replaceRegion:r mipmapLevel:level slice:slice withBytes:tmp bytesPerRow:row bytesPerImage:image];
+        free(tmp);
     } else if (tf.block) {
         // Levels smaller than a block still upload a whole block.
         [t replaceRegion:r mipmapLevel:level slice:slice withBytes:src bytesPerRow:s->pitch bytesPerImage:s->slice];
@@ -949,6 +962,10 @@ static id<MTLTexture> texture_of(struct obj *tex)
         d.textureType = tex->type == OBJ_CUBETEXTURE ? MTLTextureTypeCube
                       : tex->type == OBJ_VOLUMETEXTURE ? MTLTextureType3D : MTLTextureType2D;
         d.pixelFormat = rt ? target_format(tex->format) : tf.pf;
+        if (!rt && tf.block && (![mtl supportsBCTextureCompression] || tex->type == OBJ_VOLUMETEXTURE)) {
+            LOG_ONCE("[metal] BC texture fallback: decoding DXT to BGRA8\n");
+            d.pixelFormat = MTLPixelFormatBGRA8Unorm;
+        }
         d.width = tex->width, d.height = tex->height, d.depth = tex->type == OBJ_VOLUMETEXTURE ? tex->depth : 1;
         tex->gpu_scale = 1;
         if (rt && tex == shadow_atlas) {
@@ -1367,6 +1384,7 @@ static void ensure_device(void);
 
 void d3d_render_shader_created(struct obj *o)
 {
+    @autoreleasepool {
     ensure_device();
     if (!env_shader_early) return;
     BLShader *sh = shader_of(o);
@@ -1392,6 +1410,7 @@ void d3d_render_shader_created(struct obj *o)
       if (atomic_compare_exchange_strong(&sh->early_state, &queued, 1))
           sh->early_function = compile_variant(sh, code.bytes, &v);
     });
+    } // autoreleasepool
 }
 
 // Internal shaders: partial clears.
@@ -1853,14 +1872,20 @@ static void ensure_device(void)
         setenv("MTL_HUD_ENABLED", "1", 1);
         fprintf(stderr, "[metal] Metal HUD on\n");
     }
+    if (getenv("BL_LOADER_TRACE")) fprintf(stderr, "[metal] creating system device\n");
     mtl = MTLCreateSystemDefaultDevice();
     if (!mtl) bl_fatal("no Metal device");
     if (![mtl supportsFamily:MTLGPUFamilyMetal4]) bl_fatal("this Mac's GPU does not support Metal 4");
+    if (getenv("BL_LOADER_TRACE"))
+        fprintf(stderr, "[metal] device %s, Metal 4 supported; creating queue\n", mtl.name.UTF8String ?: "(unknown)");
     queue = [mtl newMTL4CommandQueue];
     cmd = [mtl newCommandBuffer];
+    if (!queue || !cmd) bl_fatal("Metal 4 command queue/buffer allocation failed");
     in_flight = dispatch_semaphore_create(FRAMES_IN_FLIGHT);
     for (int i = 0; i < FRAMES_IN_FLIGHT; i++) chunks[i] = [NSMutableArray new], allocators[i] = [mtl newCommandAllocator];
+    if (getenv("BL_LOADER_TRACE")) fprintf(stderr, "[metal] creating argument tables and residency set\n");
     mtl4_setup(mtl, queue, upload);
+    if (getenv("BL_LOADER_TRACE")) fprintf(stderr, "[metal] Metal 4 setup complete\n");
     dispatch_semaphore_wait(in_flight, DISPATCH_TIME_FOREVER);
     pipelines = [NSMutableDictionary new];
     depth_states = [NSMutableDictionary new];
@@ -2440,20 +2465,25 @@ static void layer_format(void)
 
 void d3d_render_init(uint32_t window)
 {
+    @autoreleasepool {
     ensure_device();
     game_window = window;
     if (getenv("BL_WINDOW")) {
         uint32_t w = resized_w ? resized_w : 1024, h = resized_h ? resized_h : 768;
+        if (getenv("BL_LOADER_TRACE")) fprintf(stderr, "[metal] opening game layer %ux%u\n", w, h);
         layer = bl_cocoa_open_window(w, h, "Vampire: The Masquerade – Bloodlines", window);
         if (layer) {
+            if (getenv("BL_LOADER_TRACE")) fprintf(stderr, "[metal] binding layer to device\n");
             layer.device = mtl;
             [queue addResidencySet:layer.residencySet];
             layer_format();
             layer.framebufferOnly = NO;
             layer.drawableSize = CGSizeMake(w, h);
             bl_cocoa_set_display_mode(bl_display_mode_get());
+            if (getenv("BL_LOADER_TRACE")) fprintf(stderr, "[metal] game layer configured\n");
         }
     }
+    } // autoreleasepool
 }
 
 void d3d_render_windowed(int windowed)
@@ -2466,6 +2496,7 @@ void d3d_render_windowed(int windowed)
 
 void d3d_render_resize(uint32_t width, uint32_t height)
 {
+    @autoreleasepool {
     ensure_device();
     if (width != resized_w || height != resized_h)  // the game's own size changed
         view_w = view_h = view_next_w = view_next_h = 0;
@@ -2474,6 +2505,7 @@ void d3d_render_resize(uint32_t width, uint32_t height)
         layer.drawableSize = CGSizeMake(width, height);
         bl_cocoa_set_content_size(width, height);
     }
+    } // autoreleasepool
 }
 
 // The Video tab's Apply with a new resolution (bl_vgui.c): 1 if it is drawn live from the
@@ -2550,6 +2582,7 @@ static void set_viewport(struct d3d_state *s, BLRender *e, uint32_t tw, uint32_t
 void d3d_render_clear(struct d3d_state *s, uint32_t count, uint32_t rects, uint32_t flags, uint32_t color, float z,
                       uint32_t stencil)
 {
+    @autoreleasepool {
     ensure_device();
     struct obj *rt = s->render_target[0], *ds = s->depth_stencil;
     if (!rt) return;
@@ -2643,6 +2676,7 @@ void d3d_render_clear(struct d3d_state *s, uint32_t count, uint32_t rects, uint3
         [e setScissorRect:(MTLScissorRect){(NSUInteger)x0, (NSUInteger)y0, (NSUInteger)(x1 - x0), (NSUInteger)(y1 - y0)}];
         [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     }
+    } // autoreleasepool
 }
 
 static id<MTLRenderPipelineState> clear_pipeline(MTLPixelFormat color, MTLPixelFormat depth, uint32_t mask, int info)
@@ -11009,6 +11043,7 @@ static void rain_draw_held(void)
 void d3d_render_draw(struct d3d_state *s, uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t nverts,
                      uint32_t start, uint32_t count, int indexed, uint32_t unused0, uint32_t unused1)
 {
+    @autoreleasepool {
     (void)unused0, (void)unused1;
     ensure_device();
     if (rain_hold(s, type, base_vertex, min_index, nverts, start, count, indexed)) return;
@@ -11061,6 +11096,7 @@ void d3d_render_draw(struct d3d_state *s, uint32_t type, int32_t base_vertex, ui
     render_draw(s, type, base_vertex, min_index, nverts, start, count, indexed);
     hair_swap = NULL;
     rs[15] = saved[0], rs[24] = saved[1], rs[25] = saved[2], rs[27] = saved[3], rs[22] = saved[4];
+    } // autoreleasepool
 }
 
 // A character's draw (BLMotionDraw) once bound: its constants kept for the next frame, and
@@ -11336,6 +11372,7 @@ static void render_draw(struct d3d_state *s, uint32_t type, int32_t base_vertex,
 void d3d_render_draw_up(struct d3d_state *s, uint32_t type, uint32_t min_index, uint32_t nverts, uint32_t count,
                         uint32_t indices, uint32_t index_format, uint32_t data, uint32_t stride)
 {
+    @autoreleasepool {
     ensure_device();
     draws++, frame_draws++;
     log_draw(s, indices ? "drawindexedup" : "drawup", type, count);
@@ -11369,6 +11406,7 @@ void d3d_render_draw_up(struct d3d_state *s, uint32_t type, uint32_t min_index, 
     id<MTLBuffer> ib = index_data(type, indices ? bl_g2h(indices) : NULL, index_format == 102, count, &ic, &io, &it);
     [e drawIndexedPrimitives:primitive(type) indexCount:ic indexType:it indexBuffer:ib indexBufferOffset:io
                instanceCount:1 baseVertex:0 baseInstance:0];
+    } // autoreleasepool
 }
 
 // --- copies, read back and frame dumps -------------------------------------------------
@@ -11482,6 +11520,7 @@ static int dump_this_frame(unsigned long n)
 
 void d3d_render_read_back(struct obj *rt)
 {
+    @autoreleasepool {
     // GetRenderTargetData: the guest copy of a render target after GPU rendering. The
     // game's copy is 32-bit (A8R8G8B8, X8R8G8B8); ours may be deeper (the back buffer in
     // 16-bit float with BL_DEEP_COLOR), which read_target converts. Not the shadow atlas.
@@ -11506,6 +11545,7 @@ void d3d_render_read_back(struct obj *rt)
     id<MTLBuffer> b = read_target(t);
     for (uint32_t y = 0; y < rt->height; y++)
         memcpy((uint8_t *)bl_g2h(rt->mem) + y * rt->pitch, (uint8_t *)b.contents + y * rt->width * 4, rt->width * 4);
+    } // autoreleasepool
 }
 
 // --- the present thread ----------------------------------------------------------------
@@ -11614,6 +11654,7 @@ static void shown_setup(void)
     MTLResidencySetDescriptor *rd = [MTLResidencySetDescriptor new];
     rd.initialCapacity = 2 * SHOWN_SLOTS;
     shown_set = [mtl newResidencySetWithDescriptor:rd error:nil];
+    if (!shown_queue || !shown_cmd || !shown_set) bl_fatal("Metal presentation resources unavailable");
     [shown_queue addResidencySet:shown_set];
     [shown_queue addResidencySet:layer.residencySet];
     shown_event = [mtl newSharedEvent];
@@ -11621,7 +11662,7 @@ static void shown_setup(void)
     for (int s = 0; s < SHOWN_SLOTS; s++)
         for (int i = 0; i < 2; i++) shown_alloc[s][i] = [mtl newCommandAllocator];
     pthread_t t;
-    pthread_create(&t, NULL, shown_thread, NULL);
+    if (pthread_create(&t, NULL, shown_thread, NULL)) bl_fatal("could not create Metal presentation thread");
     pthread_detach(t);
 }
 
@@ -11630,6 +11671,16 @@ static void shown_setup(void)
 static id<MTLTexture> __strong *shown_start(NSUInteger w, NSUInteger h)
 {
     if (!layer) return NULL;
+#if TARGET_OS_IOS
+    // UIKit layout may change the backing layer's drawable size. Presenting a
+    // texture of a different size would silently discard every frame.
+    if (layer.drawableSize.width != w || layer.drawableSize.height != h) {
+        void (^resize)(void) = ^{ layer.drawableSize = CGSizeMake(w, h); };
+        if (pthread_main_np()) resize();
+        else dispatch_sync(dispatch_get_main_queue(), resize);
+        fprintf(stderr, "[metal] corrected drawable size to %lux%lu\n", (unsigned long)w, (unsigned long)h);
+    }
+#endif
     if (!shown_queue) shown_setup();
     id<MTLTexture> t = shown_tex[0][0];
     if (!t || t.width != w || t.height != h || layer_hdr != env_hdr) {
@@ -11643,6 +11694,7 @@ static id<MTLTexture> __strong *shown_start(NSUInteger w, NSUInteger h)
         for (int s = 0; s < SHOWN_SLOTS; s++)
             for (int i = 0; i < 2; i++) {
                 shown_tex[s][i] = [mtl newTextureWithDescriptor:td];
+                if (!shown_tex[s][i]) bl_fatal("Metal presentation texture allocation failed");
                 shown_tex[s][i].label = @"Shown";
                 [shown_set addAllocation:shown_tex[s][i]];
             }
@@ -12046,6 +12098,7 @@ static void pause_backdrop(id<MTLTexture> t)
 
 void d3d_render_present(struct d3d_state *s)
 {
+    @autoreleasepool {
     swaps_forget();
     hitch_present_start = hitch_now();
     static uint32_t lightmap_logged, rebake_logged;
@@ -12234,6 +12287,7 @@ void d3d_render_present(struct d3d_state *s)
         fprintf(stderr, "[d3d9] %lu frames presented, stopping (BL_MAX_FRAMES)\n", frames);
         exit(0);
     }
+    } // autoreleasepool
 }
 
 // GDI blits to the window (Bink draws movie frames this way when it has no DirectDraw
@@ -12244,6 +12298,7 @@ void d3d_render_present(struct d3d_state *s)
 void d3d_render_present_pixels(const void *pixels, uint32_t w, uint32_t h, int bottom_up, const int32_t sr[4],
                                const int32_t dr[4])
 {
+    @autoreleasepool {
     ensure_device();
     if (!layer) return;
     end_pass();
@@ -12335,10 +12390,12 @@ void d3d_render_present_pixels(const void *pixels, uint32_t w, uint32_t h, int b
         if (shown) copy_to_shown(screen, shown[shown_pending.n++]);
         next_frame();
     }
+    } // autoreleasepool
 }
 
 void d3d_render_stretch(struct obj *src, uint32_t src_rect, struct obj *dst, uint32_t dst_rect, uint32_t filter)
 {
+    @autoreleasepool {
     if (!src || !dst) return;
     ensure_device();
     // Clears waiting on either run first: the copy reads the one and is not undone on the other.
@@ -12380,10 +12437,12 @@ void d3d_render_stretch(struct obj *src, uint32_t src_rect, struct obj *dst, uin
                sourceSize:MTLSizeMake(w, h, 1) toTexture:b destinationSlice:0 destinationLevel:0
         destinationOrigin:MTLOriginMake(dr[0], dr[1], 0)];
     [blit endEncoding];
+    } // autoreleasepool
 }
 
 void d3d_render_color_fill(struct obj *surf, uint32_t rect, uint32_t color)
 {
+    @autoreleasepool {
     if (rect) D3D_NOT_DONE("ColorFill of part of a surface (the whole of it is filled)");
     if (!surf) return;
     ensure_device();
@@ -12397,10 +12456,12 @@ void d3d_render_color_fill(struct obj *surf, uint32_t rect, uint32_t color)
     tmp.render_target[0] = surf;
     pass(&tmp);
     end_pass();
+    } // autoreleasepool
 }
 
 void d3d_image_changed(struct obj *surface)
 {
+    @autoreleasepool {
     surface->dirty = 1;
     struct obj *tex = surface->owner;
     if (tex && tex->type != OBJ_DEVICE) tex->dirty = 1;
@@ -12417,6 +12478,7 @@ void d3d_image_changed(struct obj *surface)
         if (env_detail > 0)
             bl_detail_prefetch(mtl, tex->width, tex->height, tex->format, data, surface->pitch, tex->serial, tex->fills);
     }
+    } // autoreleasepool
 }
 
 void d3d_buffer_changed(struct obj *buffer) { buffer->dirty = 1; }

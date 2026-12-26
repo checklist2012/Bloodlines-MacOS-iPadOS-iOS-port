@@ -43,10 +43,32 @@ Never commit certificates, profiles or generated IPAs. Enable Developer Mode for
 
 In Files → On My iPad → Bloodlines, create `Game` and copy the original game data so `Game/Vampire` exists, preserving the original directory layout. Start the app. It has a basic touch overlay, controller mapping, a UIKit-managed Metal layer, and a RemoteIO audio backend candidate. Saving is routed to Documents/Saves; keep app data backed up.
 
+The compatibility startup defaults to `-nosound`, skips the intro movies,
+and switches off desktop-oriented shader prefetch, effects and frame pacing.
+Enable the experimental audio switch before Start to test sound separately.
+Guest reservations no longer zero uncommitted pages and the renderer drains
+autoreleased temporaries within its long-lived worker thread. If the device
+does not support BC textures, legacy DXT textures are decoded to BGRA8.
+
+## Diagnostics on iPad
+
+Press Start to begin a new log in Files → On My iPad → Bloodlines →
+`vamplog.txt`. The prior run is retained as `vamplog.previous.txt`. The log is
+written directly from stdout/stderr, records startup phases, module initialization,
+guest heap information, Metal/audio setup, periodic available process memory,
+and best-effort fatal signal details. Reopening the app without pressing Start
+does not rotate the log. Share the log after a crash, even if it ends abruptly.
+OS termination (for example memory pressure / watchdog) may not execute any
+crash handler; the last successful phase and corresponding iPadOS Analytics
+report are useful in that case. Logs remain local; this build redirects the
+runtime's standard streams to the log rather than the device console. Full
+per-import tracing is deliberately not enabled by default to avoid excessive
+logging overhead during gameplay.
+
 ## What is not verified yet
 - Xcode / iphoneos compilation, LLVM relocation and actual on-device signing.
 - 4 GiB guest address window placement across repeated cold launches, memory pressure and larger game image.
-- All translated modules loading, D3D9 shaders and BC texture upload, game menus/save, audio interruptions, controller/touch coexistence, and app suspend/resume. The probe checks BC support but there is no BC fallback decoder yet.
+- All translated modules loading, D3D9 shaders and BC texture upload, game menus/save, audio interruptions, controller/touch coexistence, and app suspend/resume. The probe checks BC support; the runtime includes a software DXT fallback for unsupported BC textures.
 - Host regression tests on macOS and fidelity/performance on A16. The optional FSR 4 dependency is not linked and enhancements are disabled initially.
 - This is not a permanent install and there is no unsigned executable-memory bypass. If the platform cannot satisfy a runtime invariant, diagnose it rather than bypassing signing or pointer checks.
 - No promise of a working full-game IPA until compilation and device tests are supplied.
