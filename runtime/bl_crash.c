@@ -132,7 +132,8 @@ void bl_crash_thread_done(void)
 void bl_crash_install(void)
 {
     bl_crash_thread_init();
-    image_base = (uintptr_t)_dyld_get_image_header(0);
+    Dl_info image = {0};
+    if (dladdr((const void *)bl_crash_install, &image)) image_base = (uintptr_t)image.dli_fbase;
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = report;

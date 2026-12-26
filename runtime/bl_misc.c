@@ -2,6 +2,8 @@
 // COM start-up, Winsock start-up, shlwapi, and the user32/gdi32 queries a headless
 // start-up makes. Windows, devices and sockets are not here yet.
 #include <stdio.h>
+#include <stdlib.h>
+#include <dlfcn.h>
 #include <string.h>
 #include <time.h>
 
@@ -70,6 +72,21 @@ uint32_t bl_u32_MessageBoxA_c(uint32_t w, uint32_t text, uint32_t caption, uint3
     (void)w, (void)type;
     fprintf(stderr, "[MessageBox] %s: %s\n", caption ? (const char *)bl_g2h(caption) : "",
             text ? (const char *)bl_g2h(text) : "");
+    if (getenv("BL_HEAP_TRACE")) {
+        void bl_vm_describe(void);
+        uint32_t bl_vm_esp(void);
+        void bl_guest_backtrace(uint32_t sp);
+        bl_vm_describe();
+        uint32_t sp = bl_vm_esp();
+        if (sp) bl_guest_backtrace(sp);
+        unsigned size;
+        if (text && sscanf(bl_g2h(text), "Hunk_Alloc: failed on %u bytes", &size) == 1) {
+            Dl_info info = {0};
+            if (dladdr(bl_g2h(size), &info))
+                fprintf(stderr, "[hunk] requested size 0x%08x also resolves inside image %s (%s)\n",
+                        size, info.dli_fname ?: "?", info.dli_sname ?: "?");
+        }
+    }
     return 1;  // IDOK
 }
 

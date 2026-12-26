@@ -46,6 +46,10 @@ In Files → On My iPad → Bloodlines, create `Game` and copy the original game
 The compatibility startup defaults to `-nosound`, skips the intro movies,
 and switches off desktop-oriented shader prefetch, effects and frame pacing.
 Enable the experimental audio switch before Start to test sound separately.
+The startup also tries `-heapsize 393216` (384 MiB; engine support is not yet
+verified). An optional plain-text `heap-kib.txt` in Documents overrides this
+hint, from 204800 to 524288 KiB. The runtime logs guest arena sizes and the
+guest stack when the engine presents a fatal message.
 Guest reservations no longer zero uncommitted pages and the renderer drains
 autoreleased temporaries within its long-lived worker thread. If the device
 does not support BC textures, legacy DXT textures are decoded to BGRA8.

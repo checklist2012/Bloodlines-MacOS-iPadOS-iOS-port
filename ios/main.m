@@ -172,7 +172,7 @@ static void *game_worker(void *arg) {
         _status.text=[NSString stringWithFormat:@"Cannot open vamplog.txt: %s",strerror(errno)];return;
     }
     NSSetUncaughtExceptionHandler(log_uncaught_exception);
-    fprintf(stderr,"[ios] Bloodlines diagnostics v2 | %s | iPadOS %s | physical memory %llu MiB\n",
+    fprintf(stderr,"[ios] Bloodlines diagnostics v3 | %s | iPadOS %s | physical memory %llu MiB\n",
             NSDate.date.description.UTF8String,UIDevice.currentDevice.systemVersion.UTF8String,
             (unsigned long long)(NSProcessInfo.processInfo.physicalMemory>>20));
     log_memory("Start pressed");
@@ -209,6 +209,13 @@ static void *game_worker(void *arg) {
     _layoutTimer=[CADisplayLink displayLinkWithTarget:self selector:@selector(relayout)];[_layoutTimer addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     setenv("BL_DATA_DIR",data.fileSystemRepresentation,1);setenv("BL_WINDOW","1",1);setenv("BL_AUDIO",_audio.on?"1":"0",1);
     setenv("BL_IOS_NOSOUND",_audio.on?"0":"1",1);
+    // Allow changing the engine heap hint without rebuilding or modifying saves.
+    NSString *heapFile=[docs stringByAppendingPathComponent:@"heap-kib.txt"];
+    NSString *heap=[NSString stringWithContentsOfFile:heapFile encoding:NSUTF8StringEncoding error:nil];
+    NSInteger heapKiB=heap.integerValue;
+    if(heapKiB<204800||heapKiB>524288)heapKiB=393216;
+    char heapArg[32];snprintf(heapArg,sizeof heapArg,"%ld",(long)heapKiB);
+    setenv("BL_IOS_HEAP_KIB",heapArg,1);
     setenv("BL_SKIP_INTRO","1",1);
     setenv("BL_SHADER_EARLY","0",1);setenv("BL_PREFETCH","0",1);
     setenv("BL_PACING","0",1);setenv("BL_ANISO","1",1);

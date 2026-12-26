@@ -43,7 +43,16 @@ int bl_boot_main(int argc, char **argv)
         if (nosound) cmdline = "-game Unofficial_Patch -window -nosound";
 #endif
     }
-#ifndef BL_IOS_APP
+#ifdef BL_IOS_APP
+    char ios_cmdline[512];
+    if (argc <= 2) {
+        const char *heap = getenv("BL_IOS_HEAP_KIB");
+        unsigned long kib = heap ? strtoul(heap, NULL, 10) : 393216;
+        if (kib < 204800 || kib > 524288) kib = 393216;
+        snprintf(ios_cmdline, sizeof ios_cmdline, "%s -heapsize %lu", cmdline, kib);
+        cmdline = ios_cmdline;
+    }
+#else
     setvbuf(stdout, NULL, _IONBF, 0);
 #endif
     fprintf(stderr, "[boot] command line: %s\n", cmdline);

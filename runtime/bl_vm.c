@@ -2,6 +2,7 @@
 #include "bl_vm.h"
 
 #include <mach-o/dyld.h>
+#include <dlfcn.h>
 #include <mach-o/loader.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -45,21 +46,42 @@ _Noreturn void bl_fatal(const char *fmt, ...)
     abort();
 }
 
+// A signed host/launcher can introduce an image at dyld index zero which
+// is not the image containing the linked runtime and translated modules.
+// Anchor the guest window to this runtime's actual Mach-O, not that index.
 static void main_image_range(uint64_t *lo, uint64_t *hi)
 {
-    const struct mach_header_64 *mh = (const struct mach_header_64 *)_dyld_get_image_header(0);
-    intptr_t slide = _dyld_get_image_vmaddr_slide(0);
-    const struct load_command *lc = (const struct load_command *)(mh + 1);
-    *lo = UINT64_MAX;
-    *hi = 0;
+    Dl_info info = {0};
+    if (!dladdr((const void *)bl_vm_init, &info) || !info.dli_fbase)
+        bl_fatal("cannot locate the runtime Mach-O image");
+    const struct mach_header_64 *mh = info.dli_fbase;
+    if (mh->magic != MH_MAGIC_64) bl_fatal("runtime image has no 64-bit Mach-O header");
+    const struct load_command *lc = (const void *)(mh + 1);
+    uint64_t text_vmaddr = 0;
+    int found = 0;
     for (uint32_t i = 0; i < mh->ncmds; i++, lc = (const void *)((const char *)lc + lc->cmdsize)) {
         if (lc->cmd != LC_SEGMENT_64) continue;
         const struct segment_command_64 *seg = (const void *)lc;
-        if (strcmp(seg->segname, SEG_PAGEZERO) == 0) continue;
+        if (seg->fileoff == 0 && seg->filesize && !strcmp(seg->segname, SEG_TEXT)) {
+            text_vmaddr = seg->vmaddr;
+            found = 1;
+            break;
+        }
+    }
+    if (!found) bl_fatal("runtime Mach-O image has no __TEXT segment");
+    uint64_t slide = (uintptr_t)mh - text_vmaddr;
+    *lo = UINT64_MAX;
+    *hi = 0;
+    lc = (const void *)(mh + 1);
+    for (uint32_t i = 0; i < mh->ncmds; i++, lc = (const void *)((const char *)lc + lc->cmdsize)) {
+        if (lc->cmd != LC_SEGMENT_64) continue;
+        const struct segment_command_64 *seg = (const void *)lc;
+        if (!seg->vmsize || !strcmp(seg->segname, SEG_PAGEZERO)) continue;
         uint64_t start = seg->vmaddr + slide, end = start + seg->vmsize;
         if (start < *lo) *lo = start;
         if (end > *hi) *hi = end;
     }
+    if (*lo == UINT64_MAX || *hi <= *lo) bl_fatal("runtime Mach-O image has no mapped segments");
 }
 
 void bl_crash_install(void);
@@ -108,7 +130,12 @@ void bl_vm_init(void)
     if (!narenas) bl_fatal("could not map the guest heap inside the 4 GiB window at 0x%llx",
                            (unsigned long long)bl_ptrofs);
     heap_bump = arenas[0].base;
-    if (getenv("BL_HEAP_TRACE")) fprintf(stderr, "[heap] %d ranges, %llu MiB\n", narenas, (unsigned long long)(total >> 20));
+    if (getenv("BL_HEAP_TRACE")) {
+        fprintf(stderr, "[heap] %d ranges, %llu MiB\n", narenas, (unsigned long long)(total >> 20));
+        for (int i = 0; i < narenas; i++)
+            fprintf(stderr, "[heap] range %d guest 0x%08x: %llu MiB\n", i, bl_h2g(arenas[i].base),
+                    (unsigned long long)((arenas[i].end - arenas[i].base) >> 20));
+    }
 
     if (getenv("BL_HEAP_TRACE")) fprintf(stderr, "[heap] fixing guest pointers\n");
     if (ptr_initialize_pointers) ptr_initialize_pointers(bl_ptrofs);
@@ -431,4 +458,13 @@ uint32_t bl_vm_esp(void)
 {
     _cpu *cpu = bl_thread_cpu;
     return cpu && esp >= bl_h2g(cpu->stack_bottom) && esp < bl_h2g(cpu->stack_top) ? esp : 0;
+}
+
+// Bounds for diagnostic stack scans (never read beyond the guest stack).
+uint32_t bl_vm_stack_words(uint32_t sp)
+{
+    _cpu *cpu = bl_thread_cpu;
+    if (!cpu || (sp & 3)) return 0;
+    uint32_t bottom = bl_h2g(cpu->stack_bottom), top = bl_h2g(cpu->stack_top);
+    return sp >= bottom && sp < top ? (top - sp) / 4 : 0;
 }
