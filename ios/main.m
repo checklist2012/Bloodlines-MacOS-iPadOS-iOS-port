@@ -8,6 +8,7 @@
 #include "bl_ios.h"
 #include "bl_path_case.h"
 #include "bl_platform_keys.h"
+#include "bl_thumbstick.h"
 
 int bl_boot_main(int argc,char **argv);
 
@@ -40,11 +41,16 @@ static void *game_worker(void *arg) {
 @interface BLControls : UIView @end
 
 @interface BLGameView : UIView
+- (void)syncInputMode;
+- (void)resetInput;
+- (BOOL)movementKey:(NSInteger)key down:(BOOL)down;
 @end
 @implementation BLGameView {
-    UITouch *_tracked;
-    CGPoint _last;
-    BOOL _click;
+    UITouch *_moveTouch, *_lookTouch, *_menuTouch;
+    UIView *_rings[2], *_knobs[2];
+    CGPoint _origins[2];
+    unsigned _stickMask, _buttonMask, _sentMask;
+    BOOL _playing;
 }
 + (Class)layerClass { return CAMetalLayer.class; }
 - (void)sendPosition:(CGPoint)p {
@@ -54,25 +60,78 @@ static void *game_worker(void *arg) {
     CGFloat y=MIN(MAX(p.y/self.bounds.size.height,0),0.999);
     bl_ios_enqueue_position((uint32_t)(x*w),(uint32_t)(y*h));
 }
+- (void)publishMovement {
+    unsigned mask=_stickMask|_buttonMask;
+    const uint16_t keys[]={kVK_ANSI_A,kVK_ANSI_W,kVK_ANSI_S,kVK_ANSI_D};
+    for(unsigned i=0;i<4;i++) if((_sentMask^mask)&(1u<<i))
+        bl_ios_enqueue_key(keys[i],(mask>>i)&1);
+    _sentMask=mask;
+}
+- (BOOL)movementKey:(NSInteger)key down:(BOOL)down {
+    unsigned bit=key==kVK_ANSI_A?BL_STICK_A:key==kVK_ANSI_W?BL_STICK_W:
+                 key==kVK_ANSI_S?BL_STICK_S:key==kVK_ANSI_D?BL_STICK_D:0;
+    if(!bit)return NO;
+    if(down)_buttonMask|=bit;else _buttonMask&=~bit;
+    [self publishMovement];return YES;
+}
+- (void)showStick:(NSUInteger)i at:(CGPoint)p {
+    if(!_rings[i]){
+        UIView *ring=[[UIView alloc] initWithFrame:CGRectMake(0,0,108,108)];
+        ring.userInteractionEnabled=NO;ring.backgroundColor=[UIColor colorWithWhite:0 alpha:.23];
+        ring.layer.cornerRadius=54;ring.layer.borderWidth=2;
+        ring.layer.borderColor=[UIColor colorWithWhite:1 alpha:.48].CGColor;
+        UIView *knob=[[UIView alloc] initWithFrame:CGRectMake(0,0,40,40)];
+        knob.userInteractionEnabled=NO;knob.backgroundColor=[UIColor colorWithWhite:1 alpha:.35];
+        knob.layer.cornerRadius=20;[ring addSubview:knob];[self addSubview:ring];
+        _rings[i]=ring;_knobs[i]=knob;
+    }
+    _origins[i]=p;_rings[i].center=p;_knobs[i].center=CGPointMake(54,54);
+    _rings[i].hidden=NO;
+}
+- (void)updateStick:(NSUInteger)i touch:(UITouch*)touch {
+    CGPoint p=[touch locationInView:self];
+    float x=(p.x-_origins[i].x)/54, y=(p.y-_origins[i].y)/54;
+    float length=hypotf(x,y);
+    if(length>1){x/=length;y/=length;}
+    _knobs[i].center=CGPointMake(54+34*x,54+34*y);
+    if(i==0){_stickMask=bl_stick_walk(x,y);[self publishMovement];}
+    else {int dx,dy;bl_stick_look(x,y,&dx,&dy);bl_ios_set_look(dx,dy);}
+}
+- (void)resetInput {
+    if(_menuTouch)bl_ios_enqueue_button(0,0);
+    _menuTouch=nil;_moveTouch=nil;_lookTouch=nil;
+    _rings[0].hidden=YES;_rings[1].hidden=YES;
+    _stickMask=_buttonMask=0;[self publishMovement];bl_ios_set_look(0,0);
+}
+- (void)syncInputMode {
+    BOOL playing=bl_ios_active()&&bl_ios_captured();
+    if(playing!=_playing||!bl_ios_active()){[self resetInput];_playing=playing;}
+}
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    (void)event;
-    if(_tracked) return;
-    _tracked=touches.anyObject; _last=[_tracked locationInView:self];
-    _click=!bl_ios_captured();
-    if(_click){[self sendPosition:_last];bl_ios_enqueue_button(0,1);}
+    (void)event;[self syncInputMode];
+    if(!bl_ios_active())return;
+    for(UITouch *touch in touches){
+        CGPoint p=[touch locationInView:self];
+        if(!_playing){
+            if(!_menuTouch){_menuTouch=touch;[self sendPosition:p];bl_ios_enqueue_button(0,1);}
+        }else if(p.x<CGRectGetMidX(self.bounds)){
+            if(!_moveTouch){_moveTouch=touch;[self showStick:0 at:p];}
+        }else if(!_lookTouch){_lookTouch=touch;[self showStick:1 at:p];}
+    }
 }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    (void)event;
-    if(!_tracked||![touches containsObject:_tracked])return;
-    CGPoint p=[_tracked locationInView:self];
-    if(_click)[self sendPosition:p];
-    else bl_ios_enqueue_motion((int)((p.x-_last.x)*2),(int)((p.y-_last.y)*2));
-    _last=p;
+    (void)event;[self syncInputMode];
+    if(_menuTouch&&[touches containsObject:_menuTouch])[self sendPosition:[_menuTouch locationInView:self]];
+    if(_moveTouch&&[touches containsObject:_moveTouch])[self updateStick:0 touch:_moveTouch];
+    if(_lookTouch&&[touches containsObject:_lookTouch])[self updateStick:1 touch:_lookTouch];
 }
 - (void)finish:(NSSet<UITouch *> *)touches {
-    if(_tracked&&[touches containsObject:_tracked]){
-        if(_click) bl_ios_enqueue_button(0,0);
-        _tracked=nil;_click=NO;
+    if(_menuTouch&&[touches containsObject:_menuTouch]){bl_ios_enqueue_button(0,0);_menuTouch=nil;}
+    if(_moveTouch&&[touches containsObject:_moveTouch]){
+        _moveTouch=nil;_rings[0].hidden=YES;_stickMask=0;[self publishMovement];
+    }
+    if(_lookTouch&&[touches containsObject:_lookTouch]){
+        _lookTouch=nil;_rings[1].hidden=YES;bl_ios_set_look(0,0);
     }
 }
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)event;[self finish:touches]; }
@@ -89,7 +148,8 @@ static void *game_worker(void *arg) {
     UILabel *_audioLabel;
     UIView *_controls;
     CADisplayLink *_layoutTimer;
-    BOOL _started;
+    BOOL _started, _showWASD;
+    CGRect _controlBounds;
     NSTimeInterval _nextMemoryLog;
 }
 - (BOOL)prefersStatusBarHidden { return YES; }
@@ -120,8 +180,8 @@ static void *game_worker(void *arg) {
         [_audioLabel.trailingAnchor constraintEqualToAnchor:_audio.leadingAnchor constant:-12]
     ]];
 }
-- (void)down:(UIButton*)b { if(b.tag>=1000)bl_ios_enqueue_button((int)b.tag-1000,1);else bl_ios_enqueue_key((uint16_t)b.tag,1); }
-- (void)up:(UIButton*)b { if(b.tag>=1000)bl_ios_enqueue_button((int)b.tag-1000,0);else bl_ios_enqueue_key((uint16_t)b.tag,0); }
+- (void)down:(UIButton*)b { if([_game movementKey:b.tag down:YES])return; if(b.tag>=1000)bl_ios_enqueue_button((int)b.tag-1000,1);else bl_ios_enqueue_key((uint16_t)b.tag,1); }
+- (void)up:(UIButton*)b { if([_game movementKey:b.tag down:NO])return; if(b.tag>=1000)bl_ios_enqueue_button((int)b.tag-1000,0);else bl_ios_enqueue_key((uint16_t)b.tag,0); }
 - (UIButton*)control:(NSString*)title tag:(NSInteger)tag {
     UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];b.tag=tag;[b setTitle:title forState:UIControlStateNormal];
     b.backgroundColor=[UIColor colorWithWhite:0 alpha:.55];b.layer.cornerRadius=9;b.tintColor=UIColor.whiteColor;
@@ -129,9 +189,19 @@ static void *game_worker(void *arg) {
     [b addTarget:self action:@selector(up:) forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];
     return b;
 }
+- (void)toggleWASD:(UIButton*)sender {
+    _showWASD=!_showWASD;
+    for(NSUInteger i=0;i<4;i++){
+        UIButton *b=(UIButton*)_controls.subviews[i];
+        if(!_showWASD)[_game movementKey:b.tag down:NO];
+        b.hidden=!_showWASD;
+    }
+    sender.alpha=_showWASD?1:.6;
+}
 - (void)relayout {
     if(!_game)return;
-    NSTimeInterval now=NSProcessInfo.processInfo.systemUptime;
+    [_game syncInputMode];
+    NSTimeInterval now=CACurrentMediaTime();
     if(now>=_nextMemoryLog){
         log_memory("running");
         _nextMemoryLog=now+5;
@@ -146,15 +216,18 @@ static void *game_worker(void *arg) {
         // drawables at the guest resolution rather than the UIKit point size.
         ((CAMetalLayer*)_game.layer).drawableSize=CGSizeMake(w,h);
     }
-    _controls.frame=bounds;
-    NSArray *positions=@[@[@0,@1],@[@1,@0],@[@1,@1],@[@2,@1],@[@0,@0],@[@1,@0],@[@2,@0],@[@0,@1],@[@1,@1],@[@2,@1],@[@0,@2],@[@1,@2],@[@2,@2]];
-    CGFloat size=48, gap=6, pad=22;
+    if(CGRectEqualToRect(_controlBounds,bounds))return;
+    _controlBounds=bounds;_controls.frame=bounds;
+    static const int positions[][2]={{0,1},{1,0},{1,1},{2,1},{0,0},{1,0},{2,0},
+        {0,1},{1,1},{2,1},{0,2},{1,2},{2,2},{0,3}};
+    CGFloat size=48,gap=6,pad=22;
     NSUInteger i=0;
     for(UIView *b in _controls.subviews){
-        NSArray *p=positions[i];BOOL left=i<4;
+        if(i==14){b.frame=CGRectMake(pad,pad,64,36);break;}
+        BOOL left=i<4;
         CGFloat x=left?pad:bounds.size.width-pad-3*(size+gap);
-        CGFloat y=bounds.size.height-pad-(left?2:3)*(size+gap);
-        b.frame=CGRectMake(x+[p[0] doubleValue]*(size+gap),y+[p[1] doubleValue]*(size+gap),size,size);i++;
+        CGFloat y=bounds.size.height-pad-(left?2:4)*(size+gap);
+        b.frame=CGRectMake(x+positions[i][0]*(size+gap),y+positions[i][1]*(size+gap),size,size);i++;
     }
 }
 - (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews];[self relayout]; }
@@ -172,7 +245,7 @@ static void *game_worker(void *arg) {
         _status.text=[NSString stringWithFormat:@"Cannot open vamplog.txt: %s",strerror(errno)];return;
     }
     NSSetUncaughtExceptionHandler(log_uncaught_exception);
-    fprintf(stderr,"[ios] Bloodlines diagnostics v3 | %s | iPadOS %s | physical memory %llu MiB\n",
+    fprintf(stderr,"[ios] Bloodlines diagnostics v4 | %s | iPadOS %s | physical memory %llu MiB\n",
             NSDate.date.description.UTF8String,UIDevice.currentDevice.systemVersion.UTF8String,
             (unsigned long long)(NSProcessInfo.processInfo.physicalMemory>>20));
     log_memory("Start pressed");
@@ -200,9 +273,17 @@ static void *game_worker(void *arg) {
     [self.view addSubview:_game];
     // Buttons are direct siblings: blank overlay regions must pass touches through to game.
     _controls=[BLControls new];[self.view addSubview:_controls];
-    NSArray *labels=@[@"A",@"W",@"S",@"D",@"Use",@"Jump",@"Feed",@"Fire",@"Alt",@"Menu",@"Ctrl",@"Reload",@"Tab"];
-    NSInteger ids[]={kVK_ANSI_A,kVK_ANSI_W,kVK_ANSI_S,kVK_ANSI_D,kVK_ANSI_E,kVK_Space,kVK_ANSI_F,1000,1001,kVK_Escape,kVK_Control,kVK_ANSI_R,kVK_Tab};
-    for(NSUInteger i=0;i<labels.count;i++)[_controls addSubview:[self control:labels[i] tag:ids[i]]];
+    NSArray *labels=@[@"A",@"W",@"S",@"D",@"Use",@"Jump",@"Feed",@"Fire",@"Alt",@"Menu",@"Ctrl",@"Reload",@"Tab",@"Inv"];
+    NSInteger ids[]={kVK_ANSI_A,kVK_ANSI_W,kVK_ANSI_S,kVK_ANSI_D,kVK_ANSI_E,kVK_Space,kVK_ANSI_F,1000,1001,kVK_Escape,kVK_Control,kVK_ANSI_R,kVK_Tab,kVK_ANSI_I};
+    for(NSUInteger i=0;i<labels.count;i++){
+        UIButton *button=[self control:labels[i] tag:ids[i]];
+        button.hidden=i<4;[_controls addSubview:button];
+    }
+    UIButton *toggle=[UIButton buttonWithType:UIButtonTypeSystem];
+    [toggle setTitle:@"WASD" forState:UIControlStateNormal];toggle.tintColor=UIColor.whiteColor;
+    toggle.backgroundColor=[UIColor colorWithWhite:0 alpha:.55];toggle.layer.cornerRadius=9;toggle.alpha=.6;
+    [toggle addTarget:self action:@selector(toggleWASD:) forControlEvents:UIControlEventTouchUpInside];
+    [_controls addSubview:toggle];
     fprintf(stderr,"[ios] attaching UIKit Metal layer\n");
     bl_ios_attach_layer(layer,(uint32_t)self.view.window.screen.maximumFramesPerSecond);
     [self relayout];
@@ -220,12 +301,13 @@ static void *game_worker(void *arg) {
     setenv("BL_SHADER_EARLY","0",1);setenv("BL_PREFETCH","0",1);
     setenv("BL_PACING","0",1);setenv("BL_ANISO","1",1);
     setenv("BL_HEAP_TRACE","1",1);setenv("BL_THREAD_TRACE","1",1);setenv("BL_LOADER_TRACE","1",1);
+    setenv("BL_LONG_WAIT_TRACE","1",1);setenv("BL_TAA","0",1);
     setenv("BL_FPS_MAX","60",1);setenv("BL_UPSCALER","none",1);setenv("BL_UPSCALER_QUALITY","native",1);
     const char *off[]={"BL_FRAMEGEN","BL_HDR","BL_DEEP_COLOR","BL_AO","BL_SSR","BL_GI","BL_SSIL","BL_SSS","BL_FOG","BL_SHADOWS","BL_UPSCALE","BL_REMODEL","BL_ROUND","BL_SKIN_DETAIL","BL_REBAKE","BL_FULL_TEXTURES","BL_DOF","BL_MBLUR","BL_WET","BL_MIST","BL_GLARE","BL_EXPOSURE","BL_BLOOM","BL_SHARPEN","BL_COMPASS","BL_PBR","BL_DETAIL","BL_CLOTH_DETAIL","BL_RAW_MOUSE","BL_PROP_SHADOWS","BL_CONTACT","BL_PCSS","BL_HAIR_MESH"};
     for(unsigned i=0;i<sizeof off/sizeof off[0];i++)setenv(off[i],"0",1);
     fprintf(stderr,"[ios] safe startup; sound %s, intro movies skipped\n",_audio.on?"enabled":"disabled");
     void (^completion)(int)=^(int rc){
-        self->_game.hidden=YES;self->_controls.hidden=YES;
+        [self->_game resetInput];self->_game.hidden=YES;self->_controls.hidden=YES;
         [self->_layoutTimer invalidate];self->_status.hidden=NO;self->_status.text=[NSString stringWithFormat:@"Runtime finished (%d). Relaunch the app to restart.",rc];
     };
     void *session=(__bridge_retained void*)@{@"root":root,@"completion":[completion copy]};

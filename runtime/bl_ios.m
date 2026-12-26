@@ -23,6 +23,8 @@ static unsigned char held[128], buttons[3];
 static pthread_t game_thread;
 static _Atomic int ready;
 static uint64_t last_pump_ns;
+static _Atomic int look_x,look_y;
+static double look_rem_x,look_rem_y;
 enum { KEY, BUTTON, MOTION, POSITION, FOCUS };
 struct event { int type,a,b; };
 #define CAP 512
@@ -40,11 +42,12 @@ static void enqueue(int type,int a,int b) {
 void bl_ios_attach_layer(CAMetalLayer *layer, uint32_t hz) {
     surface=layer; refresh=hz ? hz : 60;
 }
-void bl_ios_set_active(int value) { active=value; enqueue(FOCUS,value,0); }
+void bl_ios_set_active(int value) { active=value; if(!value)bl_ios_set_look(0,0); enqueue(FOCUS,value,0); }
 int bl_ios_active(void) { return active; }
 int bl_ios_captured(void) { return captured; }
 void bl_ios_enqueue_key(uint16_t key,int down) { enqueue(KEY,key,down); }
 void bl_ios_enqueue_button(int b,int down) { enqueue(BUTTON,b,down); }
+void bl_ios_set_look(int x,int y) { look_x=x;look_y=y; }
 void bl_ios_enqueue_motion(int dx,int dy) { enqueue(MOTION,dx,dy); }
 void bl_ios_enqueue_position(uint32_t x,uint32_t y) { enqueue(POSITION,x,y); }
 void bl_ios_guest_size(uint32_t *w,uint32_t *h) { *w=width; *h=height; }
@@ -66,7 +69,7 @@ static const struct { uint8_t mac,dik,vk; } keys[]={
     {kVK_ANSI_A,0x1e,'A'},{kVK_ANSI_S,0x1f,'S'},{kVK_ANSI_D,0x20,'D'},
     {kVK_ANSI_F,0x21,'F'},{kVK_ANSI_Z,0x2c,'Z'},{kVK_ANSI_C,0x2e,'C'},
     {kVK_ANSI_W,0x11,'W'},{kVK_ANSI_E,0x12,'E'},{kVK_ANSI_R,0x13,'R'},
-    {kVK_ANSI_K,0x25,'K'},{kVK_ANSI_L,0x26,'L'},{kVK_Return,0x1c,0x0d},
+    {kVK_ANSI_I,0x17,'I'},{kVK_ANSI_K,0x25,'K'},{kVK_ANSI_L,0x26,'L'},{kVK_Return,0x1c,0x0d},
     {kVK_Tab,0x0f,9},{kVK_Space,0x39,32},{kVK_Escape,1,27},
     {kVK_Shift,0x2a,0x10},{kVK_Control,0x1d,0x11},
     {kVK_LeftArrow,0xcb,0x25},{kVK_RightArrow,0xcd,0x27},
@@ -110,9 +113,13 @@ static void release_all(void) {
 }
 int bl_cocoa_pump(void) {
     if(!ready||!pthread_equal(game_thread,pthread_self())) return 0;
-    last_pump_ns=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    uint64_t now=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    double dt=last_pump_ns ? (now-last_pump_ns)*1e-9 : 0;
+    if(dt>.05)dt=.05;
+    last_pump_ns=now;
     @autoreleasepool {
         captured=active&&(bl_input_mouse_exclusive()||bl_window_cursor_hidden());
+        if(!captured)bl_ios_set_look(0,0);
         struct event batch[CAP]; unsigned n=0; int lost;
         pthread_mutex_lock(&qlock);
         lost=overflow; overflow=0;
@@ -136,6 +143,15 @@ int bl_cocoa_pump(void) {
                 }
             }
         }
+        if(captured&&active){
+            int x=look_x,y=look_y;
+            if(x||y){
+                double dx=look_rem_x+x*.9*dt,dy=look_rem_y+y*.9*dt;
+                int ix=(int)dx,iy=(int)dy;
+                look_rem_x=dx-ix;look_rem_y=dy-iy;
+                if(ix||iy)bl_cocoa_motion(ix,iy);
+            }else look_rem_x=look_rem_y=0;
+        }else look_rem_x=look_rem_y=0;
         if(active) bl_gc_poll(captured);
         return n!=0;
     }

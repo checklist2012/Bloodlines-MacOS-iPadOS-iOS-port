@@ -45,6 +45,13 @@ static struct object {
     union { struct dc dc; struct font font; struct bitmap bitmap; };
 } objects[MAX_OBJECTS];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+#define FONT_CACHE_COUNT 64
+static struct {
+    char name[64];
+    uint32_t height,weight,italic;
+    struct font font;
+} font_cache[FONT_CACHE_COUNT];
+static unsigned font_cache_next;
 
 static uint32_t new_object(enum kind kind)
 {
@@ -201,12 +208,18 @@ static CFStringRef face_name(const char *face)
 static CTFontRef make_font(const char *face, double size, int bold, int italic)
 {
     CFStringRef name = face_name(face);
-    CTFontRef f = CTFontCreateWithName(name, size, NULL);
+    // Resolve common family names to PostScript names, avoiding repeated CoreText warnings.
+    CFStringRef lookup=name;
+    if (CFStringCompare(name,CFSTR("Arial"),kCFCompareCaseInsensitive)==kCFCompareEqualTo)
+        lookup=CFSTR("ArialMT");
+    else if (CFStringCompare(name,CFSTR("Trebuchet MS"),kCFCompareCaseInsensitive)==kCFCompareEqualTo)
+        lookup=CFSTR("TrebuchetMS");
+    CTFontRef f = CTFontCreateWithName(lookup, size, NULL);
     // Core Text falls back to a default font silently; use Arial when the family differs.
     CFStringRef family = CTFontCopyFamilyName(f);
     if (CFStringCompare(family, name, kCFCompareCaseInsensitive) != kCFCompareEqualTo) {
         CFRelease(f);
-        f = CTFontCreateWithName(CFSTR("Arial"), size, NULL);
+        f = CTFontCreateWithName(CFSTR("ArialMT"), size, NULL);
     }
     CFRelease(family);
     CFRelease(name);
@@ -226,6 +239,18 @@ uint32_t bl_gdi_CreateFontA_c(uint32_t h, uint32_t w, uint32_t esc, uint32_t ori
     (void)out_prec, (void)clip_prec, (void)quality, (void)pitch;
     char name[64] = "";
     if (face) snprintf(name, sizeof name, "%s", (const char *)G(face));
+    pthread_mutex_lock(&lock);
+    for (unsigned i=0;i<FONT_CACHE_COUNT;i++) {
+        if (font_cache[i].font.ct && font_cache[i].height==h && font_cache[i].weight==weight &&
+            font_cache[i].italic==italic && !strcmp(font_cache[i].name,name)) {
+            uint32_t handle=new_object(K_FONT);
+            struct font *f=&object(handle,K_FONT)->font;
+            *f=font_cache[i].font;CFRetain(f->ct);
+            pthread_mutex_unlock(&lock);
+            return handle;
+        }
+    }
+    pthread_mutex_unlock(&lock);
     int height = (int32_t)h;
     // Positive heights are cell heights (ascent + descent), negative ones em sizes.
     double size = 12;
@@ -269,6 +294,11 @@ uint32_t bl_gdi_CreateFontA_c(uint32_t h, uint32_t w, uint32_t esc, uint32_t ori
         f->ascent = f->height = f->ave_width = f->max_width = em;
         f->descent = f->internal_leading = 0;
     }
+    unsigned slot=font_cache_next++ % FONT_CACHE_COUNT;
+    if (font_cache[slot].font.ct) CFRelease(font_cache[slot].font.ct);
+    memcpy(font_cache[slot].name,name,sizeof name);
+    font_cache[slot].height=h;font_cache[slot].weight=weight;font_cache[slot].italic=italic;
+    font_cache[slot].font=*f;CFRetain(f->ct);
     pthread_mutex_unlock(&lock);
     return handle;
 }

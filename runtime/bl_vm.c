@@ -147,6 +147,8 @@ void bl_vm_init(void)
 #define MIN_SHIFT 4
 #define MAX_SHIFT 30
 #define HDR 16
+#define HEAP_LIVE 0x48454150u
+#define HEAP_FREE 0x46524545u
 #define NCLASSES (4 * (MAX_SHIFT + 1))
 static uint32_t free_lists[NCLASSES];
 
@@ -173,6 +175,7 @@ static void carve(uint8_t *p, uint64_t len)
         while (len >= class_len(c)) {
             *(uint32_t *)p = c;
             *(uint32_t *)(p + 4) = free_lists[c];
+            *(uint32_t *)(p + 12) = HEAP_FREE;
             free_lists[c] = bl_h2g(p);
             p += class_len(c), len -= class_len(c);
         }
@@ -230,6 +233,7 @@ found:;
     *(uint32_t *)block = s;
     *(uint32_t *)(block + 4) = 0;
     *(uint32_t *)(block + 8) = size;
+    *(uint32_t *)(block + 12) = HEAP_LIVE;
     return bl_h2g(block + HDR);
 }
 
@@ -242,32 +246,60 @@ uint32_t bl_guest_calloc(uint32_t count, uint32_t size)
     return g;
 }
 
+// Heap metadata is read only after validating the whole header and block span.
+static int heap_has_unlocked(uint32_t addr, uint32_t len)
+{
+    if (!addr || (uint64_t)addr + len > UINT32_MAX + 1ull) return 0;
+    uintptr_t p = (uintptr_t)bl_g2h(addr);
+    for (int i = 0; i <= cur_arena && i < narenas; i++) {
+        uintptr_t start=(uintptr_t)arenas[i].base;
+        uintptr_t end=(uintptr_t)(i == cur_arena ? heap_bump : arenas[i].end);
+        if (p >= start && p <= end && len <= end-p) return 1;
+    }
+    return 0;
+}
+static uint8_t *live_block(uint32_t addr)
+{
+    if (addr < HDR || (addr & 15) || !heap_has_unlocked(addr-HDR,HDR)) return NULL;
+    uint8_t *block=bl_g2h(addr-HDR);
+    uint32_t c=*(uint32_t *)block;
+    if (*(uint32_t *)(block+12)!=HEAP_LIVE || c<4*MIN_SHIFT || c>=NCLASSES) return NULL;
+    uint64_t len=class_len(c);
+    if (len>UINT32_MAX || (len&15) || !heap_has_unlocked(addr-HDR,(uint32_t)len) ||
+        *(uint32_t *)(block+8)>len-HDR) return NULL;
+    return block;
+}
 uint32_t bl_guest_size(uint32_t addr)
 {
-    return *(uint32_t *)((uint8_t *)bl_g2h(addr) - HDR + 8);
+    pthread_mutex_lock(&heap_lock);
+    uint8_t *block=live_block(addr);
+    uint32_t size=block ? *(uint32_t *)(block+8) : 0;
+    pthread_mutex_unlock(&heap_lock);
+    return size;
 }
 
 int bl_guest_fits(uint32_t addr, uint32_t size)
 {
-    const uint8_t *block = (const uint8_t *)bl_g2h(addr) - HDR;
-    return size + (uint64_t)HDR <= class_len(*(const uint32_t *)block);
+    pthread_mutex_lock(&heap_lock);
+    uint8_t *block=live_block(addr);
+    int fits=block && size+(uint64_t)HDR<=class_len(*(uint32_t *)block);
+    pthread_mutex_unlock(&heap_lock);
+    return fits;
 }
 
 int bl_guest_heap_has(uint32_t addr, uint32_t len)
 {
-    uint8_t *p = bl_g2h(addr), *e = p + len;
-    if (!addr || e < p) return 0;
-    for (int i = 0; i <= cur_arena && i < narenas; i++) {
-        uint8_t *end = i == cur_arena ? heap_bump : arenas[i].end;
-        if (p >= arenas[i].base && e <= end) return 1;
-    }
-    return 0;
+    pthread_mutex_lock(&heap_lock);
+    int has=heap_has_unlocked(addr,len);
+    pthread_mutex_unlock(&heap_lock);
+    return has;
 }
 
 static uint32_t bl_guest_realloc_unlocked(uint32_t addr, uint32_t size)
 {
     if (!addr) return bl_guest_malloc_unlocked(size);
-    uint8_t *block = (uint8_t *)bl_g2h(addr) - HDR;
+    uint8_t *block = live_block(addr);
+    if (!block) return 0;
     if (size + (uint64_t)HDR <= class_len(*(uint32_t *)block)) {
         *(uint32_t *)(block + 8) = size;
         return addr;
@@ -283,12 +315,10 @@ static uint32_t bl_guest_realloc_unlocked(uint32_t addr, uint32_t size)
 static void bl_guest_free_unlocked(uint32_t addr)
 {
     if (!addr) return;
-    uint8_t *block = (uint8_t *)bl_g2h(addr) - HDR;
-    uint32_t s = *(uint32_t *)block;
-    int in_heap = 0;
-    for (int i = 0; i <= cur_arena; i++)
-        in_heap |= block >= arenas[i].base && block < (i == cur_arena ? heap_bump : arenas[i].end);
-    if (s < 4 * MIN_SHIFT || s >= NCLASSES || !in_heap) bl_fatal("free of invalid guest pointer 0x%08x", addr);
+    uint8_t *block=live_block(addr);
+    if (!block) bl_fatal("free of invalid or already freed guest pointer 0x%08x", addr);
+    uint32_t s=*(uint32_t *)block;
+    *(uint32_t *)(block+12)=HEAP_FREE;
     *(uint32_t *)(block + 4) = free_lists[s];
     free_lists[s] = bl_h2g(block);
 }

@@ -379,6 +379,11 @@ static void threads(void)
 // through realloc.
 static void heap(void)
 {
+    check(!bl_guest_fits(0, 1) && !bl_guest_size(0), "heap: reject null metadata");
+    uint32_t old=bl_guest_malloc(32);
+    check(old && bl_guest_size(old)==32, "heap: live header");
+    bl_guest_free(old);
+    check(!bl_guest_size(old) && !bl_guest_fits(old,1), "heap: reject freed metadata");
     enum { N = 3000 };
     static uint32_t addr[N], size[N];
     uint32_t seed = 12345;

@@ -176,6 +176,9 @@ static void read_dir(const char *dir)
 // (the mod's maps folder, then the base game's, which it overrides).
 void bl_compass_note_map(const char *host_path)
 {
+    // The iPad startup profile hard-disables the compass, so do not scan every map.
+    const char *setting = getenv("BL_COMPASS");
+    if (setting && !strcmp(setting, "0")) return;
     const char *slash = strrchr(host_path, '/');
     if (!slash) return;
     if (!nmaps) {

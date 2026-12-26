@@ -9,6 +9,8 @@ int bl_ios_active(void);
 int bl_ios_captured(void);
 void bl_ios_enqueue_key(uint16_t mac, int down);
 void bl_ios_enqueue_button(int button, int down);
+// Normalized look axes, -1000..1000; sampled by the game thread.
+void bl_ios_set_look(int x,int y);
 void bl_ios_enqueue_motion(int dx, int dy);
 void bl_ios_enqueue_position(uint32_t x, uint32_t y);
 void bl_ios_guest_size(uint32_t *w, uint32_t *h);

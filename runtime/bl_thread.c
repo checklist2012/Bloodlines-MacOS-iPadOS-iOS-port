@@ -17,6 +17,21 @@
 #define WAIT_TIMEOUT 0x102
 #define INFINITE 0xffffffffu
 
+// Diagnose multi-second guest waits without changing their result or timeout.
+static uint64_t long_wait_begin(void)
+{
+    const char *enabled=getenv("BL_LONG_WAIT_TRACE");
+    return enabled && !strcmp(enabled,"1") ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
+}
+static void long_wait_end(uint64_t start,const char *op,uint32_t object,uint32_t ms,uint32_t result)
+{
+    if (!start) return;
+    uint64_t elapsed=clock_gettime_nsec_np(CLOCK_UPTIME_RAW)-start;
+    if (elapsed>=1000000000ull)
+        fprintf(stderr,"[wait] %s thread %p object 0x%x requested %u ms result 0x%x elapsed %.1f ms\n",
+                op,(void *)pthread_self(),object,ms,result,elapsed/1e6);
+}
+
 // --- critical sections ---------------------------------------------------------
 // The host mutex index (+1) lives in the guest CRITICAL_SECTION's LockSemaphore
 // field (+16); RecursionCount (+8) and OwningThread (+12) are kept for code that
@@ -75,7 +90,9 @@ uint32_t bl_k32_GetCurrentThreadId_c(void);
 
 uint32_t bl_k32_EnterCriticalSection_c(uint32_t cs)
 {
+    uint64_t start=long_wait_begin();
     pthread_mutex_lock(cs_get(cs));
+    long_wait_end(start,"EnterCriticalSection",cs,INFINITE,0);
     U32(cs + 8) += 1;
     U32(cs + 12) = bl_k32_GetCurrentThreadId_c();
     return 0;
@@ -404,7 +421,10 @@ uint32_t bl_k32_WaitForMultipleObjects_c(uint32_t n, uint32_t handles, uint32_t 
                 return 0xffffffffu;
             }
     }
-    return wait_objects(n, ws, all != 0, ms);
+    uint64_t start=long_wait_begin();
+    uint32_t result=wait_objects(n, ws, all != 0, ms);
+    long_wait_end(start,"WaitForMultipleObjects",n,ms,result);
+    return result;
 }
 
 uint32_t bl_k32_SetThreadPriority_c(uint32_t h, uint32_t prio)
@@ -424,6 +444,7 @@ uint32_t bl_k32_WaitForSingleObject_c(uint32_t h, uint32_t ms)
     // guest backtrace once, then keeps waiting.
     static int trace = -1;
     if (trace < 0) trace = getenv("BL_WAIT_TRACE") != NULL;
+    uint64_t start=long_wait_begin();
     if (trace && ms == INFINITE && waitable_wait(w, 5000) == WAIT_TIMEOUT) {
         uint32_t bl_vm_esp(void);
         void bl_guest_backtrace(uint32_t sp);
@@ -433,7 +454,9 @@ uint32_t bl_k32_WaitForSingleObject_c(uint32_t h, uint32_t ms)
         return waitable_wait(w, ms);
     }
     if (trace && ms == INFINITE) return WAIT_OBJECT_0;
-    return waitable_wait(w, ms);
+    uint32_t result=waitable_wait(w,ms);
+    long_wait_end(start,"WaitForSingleObject",h,ms,result);
+    return result;
 }
 
 uint32_t bl_k32_Sleep_c(uint32_t ms)
@@ -444,8 +467,10 @@ uint32_t bl_k32_Sleep_c(uint32_t ms)
     }
     if (ms == INFINITE)
         for (;;) pause();  // forever, as on Windows
+    uint64_t start=long_wait_begin();
     struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000 };
     while (nanosleep(&ts, &ts) && errno == EINTR) {}
+    long_wait_end(start,"Sleep",0,ms,0);
     return 0;
 }
 

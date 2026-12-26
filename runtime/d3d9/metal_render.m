@@ -311,6 +311,7 @@ static id<MTLTexture> ao_texture(int i, MTLPixelFormat pf, NSUInteger w, NSUInte
 // (y down), and whether post_run left motion vectors for the next pass on the back buffer.
 static float taa_jitter[2];
 static int taa_pending;
+static int taa_enabled = 1;
 static void taa_note_camera(const float r8[4], const float r9[4], const float r10[4], const float r11[4], float clip_y);
 static void taa_forget_camera(void);
 static int taa_motion(id<MTLTexture> depth, NSUInteger w, NSUInteger h, NSUInteger ow, NSUInteger oh);
@@ -344,7 +345,7 @@ static int upscaler_next = -1, quality_next = -1;
 static const char *const upscaler_names[] = {"metalfx", "fsr4", "none"};
 static const char *const quality_names[] = {"native", "quality", "balanced", "performance", "ultra"};
 static const float quality_res[] = {1, 1 / 1.5f, 1 / 1.7f, 0.5f, 1 / 3.0f};
-#define WORLD_RES (upscaler == UPSCALER_NONE ? 1 : quality_res[upscaler_quality])
+#define WORLD_RES (!taa_enabled ? 1 : upscaler == UPSCALER_NONE ? 1 : quality_res[upscaler_quality])
 #define UPSCALER_KEY_VALUE "Upscaler"
 #define QUALITY_KEY_VALUE "UpscalerQuality"
 #define FSR4_MAX_W 3840  // the largest picture FSR 4 makes
@@ -488,6 +489,9 @@ static void upscaler_settings(void)
     static int loaded;
     if (loaded) return;
     loaded = 1;
+    const char *taa = getenv("BL_TAA");
+    taa_enabled = !taa || strcmp(taa,"0");
+    if (!taa_enabled) fprintf(stderr,"[metal] temporal scaling and motion history disabled\n");
     upscaler = upscaler_pick("BL_UPSCALER", upscaler_names, 3,
                              (int)bl_reg_get_dword(EFFECT_KEY, UPSCALER_KEY_VALUE, UPSCALER_METALFX) % 3);
     upscaler_quality = upscaler_pick("BL_UPSCALER_QUALITY", quality_names, 5,
@@ -6570,6 +6574,7 @@ static void motion_frame_end(void)
 
 static int taa_motion(id<MTLTexture> depth, NSUInteger w, NSUInteger h, NSUInteger ow, NSUInteger oh)
 {
+    if (!taa_enabled) return 0;
     int best = taa_world_cam(NULL);
     if (best < 0 || taa_cams[best].n < 2) return 0;
     if (world_after_menu && taa_in) {  // its history starts again on the next frame
@@ -7241,6 +7246,7 @@ static void world_finish(void)
 // From present: the next frame's offset; a frame the scaler did not see breaks the history.
 static void taa_frame_end(void)
 {
+    if (!taa_enabled) { taa_pending = 0; taa_jitter[0] = taa_jitter[1] = 0; return; }
     static float scale = 2;  // BL_TAA_JITTER: the span in pixels, negative flipped for MetalFX
     static int resolved;
     // Upscaling: the whole pixel, and more steps to the pattern (8 for each window pixel a
@@ -9132,7 +9138,7 @@ static int setup_draw(struct d3d_state *s, BLRender *e, uint32_t type, struct el
         // constants may hold something else).
         int skinned = 0;
         for (int i = 0; i < nel; i++) skinned |= el[i].usage == 1 || el[i].usage == 2;
-        if (view_state != 2 && !skinned) taa_note_camera(r[0], r[1], r[2], r[3], vp.clip_y);
+        if (taa_enabled && view_state != 2 && !skinned) taa_note_camera(r[0], r[1], r[2], r[3], vp.clip_y);
     }
     // The world view's draws (not the view model's, drawn with a narrowed depth range,
     // nor a menu's) move by this frame's offset, on top of D3D9's half pixel.
@@ -9145,7 +9151,7 @@ static int setup_draw(struct d3d_state *s, BLRender *e, uint32_t type, struct el
     [e setVertexBytes:&vp length:sizeof vp atIndex:21];
     // A character in the world view, for its own motion (BLMotionDraw).
     motion_now = nil;
-    if (s->vs && perspective && to_back_buffer && !menu_frame && view_state != 2 && fabsf(w_row[3]) > 1e-4f &&
+    if (taa_enabled && s->vs && perspective && to_back_buffer && !menu_frame && view_state != 2 && fabsf(w_row[3]) > 1e-4f &&
         !k->vsv.strand && s->viewport[2] == rt->width && s->viewport[3] == rt->height && u2f(s->viewport[5]) >= 0.99f) {
         int skinned = 0;
         for (int i = 0; i < 16; i++)
@@ -12134,7 +12140,7 @@ void d3d_render_present(struct d3d_state *s)
     }
     world_finish();
     taa_frame_end();
-    motion_frame_end();
+    if (taa_enabled) motion_frame_end();
     flush_clears(s);
     shadow_frame_start();
     gi_frame_start();

@@ -1,13 +1,13 @@
 # Experimental iPadOS target (A16, iPadOS 27.0.1)
 
-This branch is a **first implementation candidate**, not a verified working iPad port. It has not yet been compiled against an Apple SDK or tested on a device. No translated game code or assets are included. Keep all generated binaries and game data private and obey the upstream project's terms. The upstream macOS target remains the default.
+This branch is an experimental iPad port. The D3 build has reached the game menu and character-creation map on an A16 iPad; D4 changes still require device verification. No translated game code or assets are included. Keep all generated binaries and game data private and obey the upstream project's terms. The upstream macOS target remains the default.
 
 ## On your Mac
 Install Xcode with a device SDK that supports iPadOS 27.0.1 and select it using xcode-select. Install Homebrew LLVM and LDC. Python 3 is required for translation.
 
 ```sh
-git clone --recursive -b ipad-port https://github.com/checklist2012/Bloodlines-MacOS-Metal.git
-cd Bloodlines-MacOS-Metal
+git clone --recursive -b ipad-port https://github.com/checklist2012/Bloodlines-iPadOS-test.git Bloodlines-iPadOS
+cd Bloodlines-iPadOS
 brew install llvm ldc
 export LLVM="$(brew --prefix llvm)/bin"
 sh tools/build_tools.sh
@@ -41,10 +41,10 @@ sh tools/build_ios.sh "/path/to/your/supported/GOG/Bloodlines"
 ```
 Never commit certificates, profiles or generated IPAs. Enable Developer Mode for development installation if requested by iPadOS. No JIT, jailbreak, TrollStore, private entitlements or debug-assisted execution is required by this design.
 
-In Files → On My iPad → Bloodlines, create `Game` and copy the original game data so `Game/Vampire` exists, preserving the original directory layout. Start the app. It has a basic touch overlay, controller mapping, a UIKit-managed Metal layer, and a RemoteIO audio backend candidate. Saving is routed to Documents/Saves; keep app data backed up.
+In Files → On My iPad → Bloodlines, create `Game` and copy the original game data so `Game/Vampire` exists, preserving the original directory layout. Start the app. In play, touch the left half for a floating movement stick and the right half for a floating look stick; both disappear on release. The WASD toggle shows the old movement buttons; Inv sends I. Menu touches retain absolute pointer control. Other action buttons and controller mapping remain. The game uses a UIKit-managed Metal layer and a RemoteIO audio backend candidate. Saving is routed to Documents/Saves; keep app data backed up.
 
 The compatibility startup defaults to `-nosound`, skips the intro movies,
-and switches off desktop-oriented shader prefetch, effects and frame pacing.
+and switches off desktop-oriented shader prefetch, effects and frame pacing. D4 also disables temporal scaling and per-character motion history, skips the disabled compass map scan, caches font metrics and records waits longer than one second.
 Enable the experimental audio switch before Start to test sound separately.
 The startup also tries `-heapsize 393216` (384 MiB; engine support is not yet
 verified). An optional plain-text `heap-kib.txt` in Documents overrides this
@@ -77,4 +77,4 @@ logging overhead during gameplay.
 - This is not a permanent install and there is no unsigned executable-memory bypass. If the platform cannot satisfy a runtime invariant, diagnose it rather than bypassing signing or pointer checks.
 - No promise of a working full-game IPA until compilation and device tests are supplied.
 
-Please report the complete build errors from the Mac and probe's result before attempting further optimizations.
+Please report complete build errors and vamplog.txt if the revised character-creation load still stalls.
