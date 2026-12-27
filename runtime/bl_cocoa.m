@@ -307,6 +307,7 @@ void bl_cocoa_capture_mouse(int on)
 {
     if (!window || on == captured) return;
     captured = on;
+    bl_combat_capture(on);
     if (bl_input_trace()) fprintf(stderr, "[input] mouse %s\n", on ? "captured" : "released");
     if (on) {
         // Park the real pointer in the middle of the window so clicks land on it.
@@ -382,6 +383,7 @@ static uint32_t mouse_wparam(void)
 static void button(int b, int down, uint32_t lp)
 {
     buttons_down = down ? buttons_down | 1 << b : buttons_down & ~(1 << b);
+    if (bl_combat_route(b,down)) return;
     bl_input_mouse_button(b, down);
     static const uint32_t flag[3] = {MK_LBUTTON, MK_RBUTTON, MK_MBUTTON};
     static const uint32_t msg[3][2] = {{WM_LBUTTONUP, WM_LBUTTONDOWN}, {WM_RBUTTONUP, WM_RBUTTONDOWN},
@@ -389,6 +391,7 @@ static void button(int b, int down, uint32_t lp)
     if (b < 3) {
         mouse_buttons = down ? mouse_buttons | (int)flag[b] : mouse_buttons & ~(int)flag[b];
         bl_u32_PostMessageA_c(game_hwnd, msg[b][down], mouse_wparam(), lp);
+        bl_u32_PostMessageA_c(game_hwnd, WM_MOUSEMOVE, mouse_wparam(), lp);
     }
 }
 
@@ -441,6 +444,7 @@ void bl_cocoa_script_input(unsigned long frame, uint32_t hwnd)
     if (!init) init = 1, script = getenv("BL_CLICKS");
     if (!game_hwnd) game_hwnd = hwnd;
     script_keys(frame);
+    bl_combat_flush();
     if (!script) return;
     for (const char *p = script; *p;) {
         char *end;
@@ -486,6 +490,7 @@ void bl_cocoa_button(int b, int down) { button(b, down, cursor_lparam()); }
 // state, not a held key: it stays.
 static void release_all(void)
 {
+    bl_combat_reset();
     bl_gc_release();
     for (uint16_t m = 0; m < 128; m++)
         if (mac_down[m] && m != kVK_CapsLock) key(m, 0, 0, nil);

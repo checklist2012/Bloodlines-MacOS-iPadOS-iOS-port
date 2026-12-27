@@ -62,7 +62,7 @@ open build/macos/app
 
 This produces `Bloodlines.app` and `Bloodlines.app.zip`. On first launch choose your game folder, or copy your data into `~/Library/Application Support/Bloodlines/Game`. The archive contains privately recompiled game code; do not publish it.
 
-On the first launch after updating, the port repairs `MOUSE1` (`+attack`) and `MOUSE2` (`+attack2`) in the writable copy of `config.cfg` once. Other settings are preserved, and later custom bindings are not overwritten. Set `BL_REPAIR_COMBAT=0` to skip this migration.
+Every launch reapplies `MOUSE1` (`+attack`) and `MOUSE2` (`+attack2`) in the writable config and an overlay of any existing loose `autoexec.cfg`, without editing the original game files. In mouse-look gameplay Fire and Alt are sent directly to the engine; menus retain normal mouse clicks. On Mac, use `BL_DIRECT_COMBAT=0` to disable direct routing or `BL_REPAIR_COMBAT=0` to disable binding enforcement.
 
 ## Run
 

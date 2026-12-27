@@ -247,36 +247,49 @@ static void migrate_data(void)
 }
 
 
+// Redirect only autoexec files we actually copied successfully. Unmodified
+// game scripts, including archive-backed autoexec when no loose file exists,
+// keep the normal filesystem search order.
+static char combat_autoexec[2][1300];
+static const char *const combat_mods[2] = {"Vampire", "Unofficial_Patch"};
+static int combat_source(int mod, const char *file, char *out, size_t cap)
+{
+    int n = snprintf(out, cap, "%s/%s/cfg/%s", game_dir, combat_mods[mod], file);
+    struct stat st;
+    return n > 0 && (size_t)n < cap && bl_resolve_path_case(out, strlen(game_dir)) &&
+           stat(out, &st) == 0 && S_ISREG(st.st_mode);
+}
 static void repair_combat_bindings(const char *cmdline)
 {
     const char *opt = getenv("BL_REPAIR_COMBAT");
     if (!data_dir[0] || (opt && !strcmp(opt, "0"))) return;
-    // Only the two supported game trees, with the same -game selection as boot.
-    const char *mod = cmdline && (strcasestr(cmdline, "-game Unofficial_Patch") ||
-                                  strcasestr(cmdline, "-game \"Unofficial_Patch\""))
-                      ? "Unofficial_Patch" : "Vampire";
-    char win[320], config[1300], marker[1400];
-    snprintf(win, sizeof win, "\\%s\\cfg\\config.cfg", mod);
-    if (data_path(win, config, sizeof config) != 1) {
-        fprintf(stderr, "[controls] Combat: cannot resolve writable config for %s\n", mod);
-        return;
-    }
-    // The overlay might not exist yet. Preserve full config contents; never
-    // create a desktop config containing only a single binding.
-    if (access(config, F_OK) != 0) {
-        const char *mods[] = {mod, "Vampire", mod, "Vampire"};
-        const char *names[] = {"config.cfg", "config.cfg", "config_default.cfg", "config_default.cfg"};
-        for (size_t i = 0; i < sizeof mods / sizeof mods[0]; i++) {
-            char source[1300];
-            int n = snprintf(source, sizeof source, "%s/%s/cfg/%s", game_dir, mods[i], names[i]);
-            if (n > 0 && (size_t)n < sizeof source && bl_resolve_path_case(source, strlen(game_dir)) &&
-                access(source, R_OK) == 0 && copyfile(source, config, NULL, COPYFILE_DATA) == 0) break;
+    int active = cmdline && (strcasestr(cmdline, "-game Unofficial_Patch") ||
+                             strcasestr(cmdline, "-game \"Unofficial_Patch\""));
+    for (int mod = 0; mod <= active; mod++) {
+        char win[320],config[1300],source[1300];
+        snprintf(win, sizeof win, "\\%s\\cfg\\config.cfg", combat_mods[mod]);
+        if (data_path(win,config,sizeof config) != 1) continue;
+        int status = -1;
+        // If a valid persistent config is present it wins; otherwise copy the
+        // user's loose config or default config. Never create a partial cfg.
+        if (access(config,F_OK) == 0) status = bl_combat_cfg(config,config);
+        else if (combat_source(mod,"config.cfg",source,sizeof source) ||
+                 (mod && combat_source(0,"config.cfg",source,sizeof source)) ||
+                 combat_source(mod,"config_default.cfg",source,sizeof source) ||
+                 (mod && combat_source(0,"config_default.cfg",source,sizeof source)))
+            status = bl_combat_cfg(source,config);
+        fprintf(stderr,"[controls] combat config %s: %s\n",combat_mods[mod],status>0?"enforced":status==0?"already enforced":"not available");
+        if (combat_source(mod,"autoexec.cfg",source,sizeof source)) {
+            char *slash = strrchr(config,'/');
+            if (slash) {
+                *slash = 0;
+                int n = snprintf(combat_autoexec[mod],sizeof combat_autoexec[mod],"%s/bl-port-autoexec.cfg",config);
+                if (n < 0 || (size_t)n >= sizeof combat_autoexec[mod] ||
+                    bl_combat_cfg(source,combat_autoexec[mod]) < 0) combat_autoexec[mod][0] = 0;
+                fprintf(stderr,"[controls] autoexec %s: %s\n",combat_mods[mod],combat_autoexec[mod][0]?"enforced overlay":"unmodified");
+            }
         }
     }
-    snprintf(marker, sizeof marker, "%s.combat-v1", config);
-    int status = bl_repair_combat_bindings(config, marker);
-    fprintf(stderr, "[controls] MOUSE1/+attack and MOUSE2/+attack2: %s (%s)\n",
-            status > 0 ? "repaired" : status == 0 ? "already repaired" : "could not repair config", mod);
 }
 
 int bl_path_to_host(const char *win, char *host, size_t cap)
@@ -289,6 +302,14 @@ int bl_path_to_host(const char *win, char *host, size_t cap)
         rest = full + rl;
     else
         rest = full + 2;  // other folders and drives: also under the game directory
+    for (int i = 0; i < 2; i++) {
+        char key[64];
+        snprintf(key,sizeof key,"\\%s\\cfg\\autoexec.cfg",combat_mods[i]);
+        if (combat_autoexec[i][0] && !strcasecmp(rest,key)) {
+            int n=snprintf(host,cap,"%s",combat_autoexec[i]);
+            return n >= 0 && (size_t)n < cap;
+        }
+    }
     const char *last = strrchr(rest, '\\');
     if (last && !strcasecmp(last + 1, "nul")) {  // the null device, not a file called nul
         snprintf(host, cap, "/dev/null");

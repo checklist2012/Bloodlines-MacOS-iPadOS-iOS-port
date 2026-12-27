@@ -12101,6 +12101,7 @@ void d3d_render_present(struct d3d_state *s)
         if(frames-spare[i].frame>300){CFRelease(spare[i].t);spare[i]=spare[--nspare];}
         else i++;
     }
+    bl_combat_world(frame_has_3d || (frame_waiting && last_3d));
     bl_cocoa_script_input(frames, game_window);
     struct obj *bb = s->back_buffer;
     id<MTLTexture> back = bb ? target_texture(bb) : nil;

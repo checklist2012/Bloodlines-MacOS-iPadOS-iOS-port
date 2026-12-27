@@ -10,6 +10,9 @@
 // Each wrapper replaces the first instruction of its routine, calls the rest of the
 // original (a global proc named ..._Orig in the replacement) and returns for it.
 #include <stdint.h>
+#include <stdlib.h>
+#include "bl_combat_defaults.h"
+#include "bl_combat_input.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -42,6 +45,49 @@ static int in_show, open_before, tracking, menu_open, console_pause, prior_pause
 static uint32_t panel_at_open;
 static double time_at_open;
 static char level_at_open[128];
+// Direct combat input is queued on the guest main thread by the platform
+// input layer and dispatched at present, never from a UIKit callback. Only
+// mouse-look gameplay routes here; ordinary UI clicks retain Win32 routing.
+static struct bl_combat_button combat[2];
+static int combat_capture, combat_ready, combat_world;
+int bl_dialog_active(void);
+float bl_dialog_focus(void);
+static int combat_enabled(void)
+{
+    const char *opt = getenv("BL_DIRECT_COMBAT");
+    return !opt || strcmp(opt,"0");
+}
+static int combat_eligible(void)
+{
+    return combat_ready && combat_capture && combat_world && combat_enabled() &&
+           !bl_dialog_active() && bl_dialog_focus() <= 0;
+}
+void bl_combat_capture(int captured)
+{
+    combat_capture = !!captured;
+    if (!combat_capture) for (int i=0;i<2;i++) bl_combat_cancel(&combat[i]);
+}
+void bl_combat_world(int world)
+{
+    combat_world = !!world;
+    if (!combat_world) for (int i=0;i<2;i++) bl_combat_cancel(&combat[i]);
+}
+void bl_combat_reset(void)
+{
+    for(int i=0;i<2;i++) bl_combat_cancel(&combat[i]);
+}
+int bl_combat_route(int button,int down)
+{
+    if ((unsigned)button >= 2) return 0;
+    int eligible= combat_eligible();
+    int routed=bl_combat_edge(&combat[button],down,eligible);
+    static unsigned fallback_logged;
+    if (down && !routed && (fallback_logged++ < 12 || getenv("BL_INPUT_TRACE")))
+        fprintf(stderr,"[combat] normal mouse %d (ready=%d capture=%d world=%d dialog=%d)\n",
+                button,combat_ready,combat_capture,combat_world,bl_dialog_active());
+    return routed;
+}
+
 // Inside GameUI's hide (0x100059D0), for the "unpause" it sends.
 static int in_hide, hide_arg, hide_console_open, hide_menu_open, hide_prior_pause;
 
@@ -82,6 +128,44 @@ static const char *level_name(_cpu *cpu)
 
 static double engine_time(void) { return eng.time ? *(const double *)bl_g2h(eng.time) : 0; }
 
+// The GameUI client pointer is already used by the console pause fix. Reapply
+// binds after a menu closes, after cfg/autoexec processing, and use that same
+// supported ClientCmd path for held combat actions, independent of binds.
+static void combat_rebind(_cpu *cpu)
+{
+    const char *opt = getenv("BL_REPAIR_COMBAT");
+    if (opt && !strcmp(opt,"0")) return;
+    uint32_t globals = ui_globals(cpu), ec = globals ? u32_at(globals) : 0;
+    if (!ec) return;
+    static uint32_t command;
+    uint32_t a = guest_str(&command,BL_COMBAT_BINDS);
+    bl_call_guest(cpu,bl_h2g(engine_ClientCmdOrig),BL_THISCALL,ec,1,&a);
+    combat_ready = 1;
+    fprintf(stderr,"[controls] engine reapplied MOUSE1/+attack and MOUSE2/+attack2\n");
+}
+void bl_combat_flush(void)
+{
+    if (!bl_thread_cpu || (!combat[0].count && !combat[1].count &&
+                           !combat[0].sent && !combat[1].sent)) return;
+    _cpu *cpu = bl_thread_cpu;
+    int eligible = combat_eligible();
+    // Avoid guest work every frame while a button is held normally.
+    if (eligible && !combat[0].count && !combat[1].count) return;
+    uint32_t globals = ui_globals(cpu), ec = globals ? u32_at(globals) : 0;
+    if (!ec) { memset(combat,0,sizeof combat); combat_ready=0; return; }
+    static uint32_t cache[2][2];
+    static const char *const cmds[2][2] = {{"-attack 241", "+attack 241"},
+                                         {"-attack2 242", "+attack2 242"}};
+    for (int i=0;i<2;i++) {
+        int down=bl_combat_take(&combat[i],eligible);
+        if (down < 0) continue;
+        uint32_t a=guest_str(&cache[i][down],cmds[i][down]);
+        bl_call_guest(cpu,bl_h2g(engine_ClientCmdOrig),BL_THISCALL,ec,1,&a);
+        static unsigned logged;
+        if (logged++ < 64 || getenv("BL_INPUT_TRACE")) fprintf(stderr,"[combat] engine command %s\n",cmds[i][down]);
+    }
+}
+
 // Con_ShowConsole (engine 0x2010DC10, cdecl, no arguments).
 void bl_engine_ShowConsole(_cpu *cpu)
 {
@@ -118,6 +202,7 @@ void bl_engine_ShowConsole(_cpu *cpu)
 void bl_engine_ClientCmd(_cpu *cpu)
 {
     uint32_t self = ecx, cmd = *(const uint32_t *)REG2PTR(esp + 4);
+    if (self) combat_ready = 1;
     const char *s = cmd ? (const char *)bl_g2h(cmd) : NULL;
     eax = 1;
     // Going back to the menu the console came from does not pause again.
@@ -184,6 +269,8 @@ void bl_GameUI_HideUI(_cpu *cpu)
     hide_console_open = visible(cpu, console_panel());
     hide_menu_open = visible(cpu, u32_at(ui_globals(cpu) + 8));
     hide_prior_pause = prior_pause;
-    eax = bl_call_guest(cpu, bl_h2g(GameUI_HideUIOrig), BL_THISCALL, self, 1, &arg);
+    uint32_t ret = bl_call_guest(cpu, bl_h2g(GameUI_HideUIOrig), BL_THISCALL, self, 1, &arg);
+    combat_rebind(cpu);
+    eax = ret;
     in_hide = s_in, hide_arg = s_arg, hide_console_open = s_con, hide_menu_open = s_menu, hide_prior_pause = s_prior;
 }
