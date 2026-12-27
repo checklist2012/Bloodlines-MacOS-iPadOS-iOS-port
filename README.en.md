@@ -42,6 +42,15 @@ sh tools/build_runtime.sh
 sh tools/link_boot.sh
 ```
 
+To package a local macOS application with the project icon:
+
+```sh
+sh tools/package_macos.sh
+open build/macos/app
+```
+
+This produces `Bloodlines.app` and `Bloodlines.app.zip`. On first launch choose your game folder, or copy your data into `~/Library/Application Support/Bloodlines/Game`. The archive contains privately recompiled game code; do not publish it.
+
 ## Run
 
 ```sh
@@ -53,7 +62,7 @@ The runtime automatically launches Unofficial Patch if its directory is present.
 
 ## Performance
 
-Desktop graphics settings and launch options are described in the technical reference. Further cache tuning is proposed in a [separate pull request](https://github.com/checklist2012/Bloodlines-iPadOS-test/pull/1).
+Metal resource retention is bounded. The desktop visual effects remain enabled. Tune `BL_GPU_CACHE_FRAMES` (64–600) and `BL_GPU_SPARE_LIMIT` (16–64) if needed. These are experimental performance settings, not measured FPS guarantees. Other controls and effects are documented in the technical reference.
 
 ## Development
 

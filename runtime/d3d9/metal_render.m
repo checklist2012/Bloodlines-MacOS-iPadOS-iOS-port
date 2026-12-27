@@ -537,7 +537,8 @@ int bl_upscaler_set(int which, int value)
 
 #define FRAMES_IN_FLIGHT 3
 #define CHUNK (32u << 20)
-static dispatch_semaphore_t in_flight;
+// Wait for the specific allocator slot before reusing its GPU resources.
+static dispatch_semaphore_t slot_ready[FRAMES_IN_FLIGHT];
 static NSMutableArray<id<MTLBuffer>> *chunks[FRAMES_IN_FLIGHT];
 static id<MTL4CommandAllocator> allocators[FRAMES_IN_FLIGHT];  // command_buffer
 static int frame_slot;
@@ -551,8 +552,13 @@ static id<MTLBuffer> upload(const void *data, NSUInteger n, NSUInteger *offset)
     if (chunk_index >= list.count || chunk_used + n > list[chunk_index].length) {
         if (chunk_index < list.count && chunk_used) chunk_index++;
         while (chunk_index < list.count && list[chunk_index].length < n) chunk_index++;
-        if (chunk_index >= list.count)
-            [list addObject:[mtl newBufferWithLength:n > CHUNK ? n : CHUNK options:MTLResourceStorageModeShared]];
+        if (chunk_index >= list.count) {
+            NSUInteger bytes=MAX(n,(NSUInteger)CHUNK);
+            id<MTLBuffer> fresh=[mtl newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+            if(!fresh&&n<bytes)fresh=[mtl newBufferWithLength:MAX(n,(NSUInteger)256) options:MTLResourceStorageModeShared];
+            if(!fresh)bl_fatal("Metal upload buffer allocation failed (%lu bytes)",(unsigned long)n);
+            [list addObject:fresh];
+        }
         chunk_used = 0;
     }
     id<MTLBuffer> b = list[chunk_index];
@@ -902,6 +908,7 @@ static void pbr_prefetch(uint32_t w, uint32_t h, uint32_t format, const uint8_t 
 #define SPARE_MAX 64
 static struct spare { void *t; unsigned long frame; } spare[SPARE_MAX];
 static int nspare;
+static int spare_limit=48;
 
 static id<MTLTexture> spare_take(MTLTextureDescriptor *d)
 {
@@ -923,7 +930,7 @@ static id<MTLTexture> spare_take(MTLTextureDescriptor *d)
 // Takes over the reference `t`; the oldest spare goes when there are too many.
 static void spare_give(void *t)
 {
-    if (nspare == SPARE_MAX) {
+    if (nspare >= spare_limit) {
         int o = 0;
         for (int i = 1; i < nspare; i++)
             if (spare[i].frame < spare[o].frame) o = i;
@@ -980,6 +987,10 @@ static id<MTLTexture> texture_of(struct obj *tex)
             tex->gpu = (__bridge_retained void *)n;
             t = n;
             for (uint32_t i = 0; i < tex->nsubs; i++) tex->subs[i]->dirty = 1;
+        }else{
+            // Keep the last valid texture instead of overwriting one still used by the GPU.
+            LOG_ONCE("[metal] texture replacement deferred after allocation failure\n");
+            return tex->hires?(__bridge id<MTLTexture>)tex->hires:t;
         }
     }
     if (tex->dirty && !rt) {
@@ -1854,10 +1865,13 @@ static void ensure_device(void)
     if (![mtl supportsFamily:MTLGPUFamilyMetal4]) bl_fatal("this Mac's GPU does not support Metal 4");
     queue = [mtl newMTL4CommandQueue];
     cmd = [mtl newCommandBuffer];
-    in_flight = dispatch_semaphore_create(FRAMES_IN_FLIGHT);
-    for (int i = 0; i < FRAMES_IN_FLIGHT; i++) chunks[i] = [NSMutableArray new], allocators[i] = [mtl newCommandAllocator];
+    for(int i=0;i<FRAMES_IN_FLIGHT;i++){
+        slot_ready[i]=dispatch_semaphore_create(1);
+        chunks[i]=[NSMutableArray new];allocators[i]=[mtl newCommandAllocator];
+        if(!allocators[i])bl_fatal("Metal command allocator allocation failed (slot %d)",i);
+    }
     mtl4_setup(mtl, queue, upload);
-    dispatch_semaphore_wait(in_flight, DISPATCH_TIME_FOREVER);
+    dispatch_semaphore_wait(slot_ready[0], DISPATCH_TIME_FOREVER);
     pipelines = [NSMutableDictionary new];
     depth_states = [NSMutableDictionary new];
     samplers = [NSMutableDictionary new];
@@ -1872,6 +1886,8 @@ static void ensure_device(void)
     env_dump_dir = getenv("BL_DUMP_DIR");
     env_tex_stats = getenv("BL_TEX_STATS") != NULL;
     env_shadow_show = getenv("BL_SHADOW_SHOW") != NULL;
+    const char *spare_env=getenv("BL_GPU_SPARE_LIMIT");
+    if(spare_env){int n=atoi(spare_env);if(n>=16&&n<=SPARE_MAX)spare_limit=n;}
     fps_max = getenv("BL_FPS_MAX") ? atof(getenv("BL_FPS_MAX")) : 60;
     env_pacing = !(getenv("BL_PACING") && !strcmp(getenv("BL_PACING"), "0"));
     env_pacing_stats = getenv("BL_PACING_STATS") != NULL;
@@ -11674,7 +11690,7 @@ static void shown_hand_over(void)
 
 static void next_frame(void)
 {
-    __block dispatch_semaphore_t sem = in_flight;
+    dispatch_semaphore_t sem=slot_ready[frame_slot];
     static int gpu_stats = -1;
     if (gpu_stats < 0) gpu_stats = getenv("BL_GPU_STATS") != NULL;
     int stats = gpu_stats;
@@ -11683,10 +11699,11 @@ static void next_frame(void)
     MTL4CommitOptions *options = [MTL4CommitOptions new];
     [options addFeedbackHandler:^(id<MTL4CommitFeedback> b) {
       // Failed frames, counted: one a run hid that every frame after it failed too.
-      static int failed;
-      if (b.error && failed++ == 0)
-          fprintf(stderr, "[metal] frame %lu failed on the GPU: %s\n", frame, b.error.localizedDescription.UTF8String);
-      if (frame % 100 == 0 && failed) fprintf(stderr, "[metal] %d frames failed on the GPU (to frame %lu)\n", failed, frame), failed = 0;
+      static _Atomic unsigned failed;
+      if(b.error&&atomic_fetch_add(&failed,1)==0)
+          fprintf(stderr,"[metal] frame %lu failed on the GPU: %s\n",frame,b.error.localizedDescription.UTF8String);
+      if(frame%100==0){unsigned count=atomic_exchange(&failed,0);
+          if(count)fprintf(stderr,"[metal] %u frames failed on the GPU (to frame %lu)\n",count,frame);}
       if (pstats) pass_stats_done(slot, frame);
       if (stats) {  // BL_GPU_STATS=1: mean GPU time per frame, every 100 frames
           static double sum;
@@ -11699,9 +11716,9 @@ static void next_frame(void)
     commit(options);
     if (shown_pending.n) shown_hand_over();  // the pictures present drew, to the present thread
     uint64_t t0 = hitch_now();
-    dispatch_semaphore_wait(in_flight, DISPATCH_TIME_FOREVER);
+    frame_slot=(frame_slot+1)%FRAMES_IN_FLIGHT;
+    dispatch_semaphore_wait(slot_ready[frame_slot],DISPATCH_TIME_FOREVER);
     hitch_wait_ns += hitch_now() - t0;
-    frame_slot = (frame_slot + 1) % FRAMES_IN_FLIGHT;
     [allocators[frame_slot] reset];
     mtl4_end_frame(frames);
     chunk_index = chunk_used = 0;
@@ -12078,6 +12095,10 @@ void d3d_render_present(struct d3d_state *s)
     gi_frame_start();
     if (env_rebake) bl_rebake_get(1, 1);  // a new map's bake starts while its loading screen is up
     frames++;
+    if(frames%64==0)for(int i=0;i<nspare;){
+        if(frames-spare[i].frame>300){CFRelease(spare[i].t);spare[i]=spare[--nspare];}
+        else i++;
+    }
     bl_cocoa_script_input(frames, game_window);
     struct obj *bb = s->back_buffer;
     id<MTLTexture> back = bb ? target_texture(bb) : nil;

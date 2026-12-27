@@ -1,6 +1,7 @@
 // Metal 4 encoders taking the renderer's Metal 3 calls (mtl4.h).
 #include <stdint.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 #include "mtl4.h"
 
@@ -13,7 +14,7 @@ static mtl4_upload_fn upload;
 // (each retained) and the frame each was last used in. Texture views and textures on a
 // buffer also keep what they view resident (`also`, refreshed with them).
 
-#define KEEP_FRAMES 300  // unused this long: dropped
+static unsigned long keep_frames=180; // unused this long: dropped
 static struct entry {
     void *obj, *also;
     unsigned long last;
@@ -33,14 +34,16 @@ static struct entry *find(const void *p)
     return &table[h];
 }
 
-static void rebuild(size_t ncap, int sweep)
+static int rebuild(size_t ncap, int sweep)
 {
     struct entry *old = table;
     size_t ocap = cap;
-    table = calloc(ncap, sizeof *table), cap = ncap, used = 0;
+    struct entry *fresh=calloc(ncap,sizeof *fresh);
+    if(!fresh)return 0;
+    table=fresh;cap=ncap;used=0;
     for (size_t i = 0; i < ocap; i++) {
         if (!old[i].obj) continue;
-        if (sweep && now_frame - old[i].last > KEEP_FRAMES) {
+        if (sweep && now_frame - old[i].last > keep_frames) {
             [set removeAllocation:(__bridge id<MTLAllocation>)old[i].obj];
             CFRelease(old[i].obj);
             dirty = 1;
@@ -49,6 +52,7 @@ static void rebuild(size_t ncap, int sweep)
         *find(old[i].obj) = old[i], used++;
     }
     free(old);
+    return 1;
 }
 
 static void touch(void *p)
@@ -61,7 +65,7 @@ static void touch(void *p)
 
 static __attribute__((noinline)) void add(id<MTLResource> r)
 {
-    if (2 * (used + 1) > cap) rebuild(cap * 2, 0);
+    if(2*(used+1)>cap&&!rebuild(cap*2,0)){fprintf(stderr,"[metal] cannot expand residency table\n");abort();}
     void *also = NULL;
     if ([(id)r respondsToSelector:@selector(parentTexture)]) {
         id<MTLTexture> t = (id<MTLTexture>)r;
@@ -105,6 +109,8 @@ void mtl4_end_frame(unsigned long frame)
 
 void mtl4_setup(id<MTLDevice> device, id<MTL4CommandQueue> queue, mtl4_upload_fn fn)
 {
+    const char *retention=getenv("BL_GPU_CACHE_FRAMES");
+    if(retention){unsigned long n=strtoul(retention,NULL,10);if(n>=64&&n<=600)keep_frames=n;}
     upload = fn;
     fence = [device newFence];
     MTL4ArgumentTableDescriptor *d = [MTL4ArgumentTableDescriptor new];
@@ -125,6 +131,7 @@ void mtl4_setup(id<MTLDevice> device, id<MTL4CommandQueue> queue, mtl4_upload_fn
     [queue addResidencySet:set];
     cap = 4096;
     table = calloc(cap, sizeof *table);
+    if(!table){fprintf(stderr,"[metal] cannot allocate residency table\n");abort();}
 }
 
 id<MTLFence> mtl4_fence(void) { return fence; }

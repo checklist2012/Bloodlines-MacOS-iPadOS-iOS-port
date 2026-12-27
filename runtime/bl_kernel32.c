@@ -216,7 +216,7 @@ static void migrate_data(void)
     if (!d) return;
     struct dirent *e;
     while ((e = readdir(d))) {
-        if (e->d_name[0] == '.' || e->d_type != DT_DIR) continue;
+        if (e->d_name[0] == '.' || (e->d_type != DT_DIR && e->d_type != DT_UNKNOWN)) continue;
         char from[1300], to[1300];
         struct stat st;
         static const char *const items[2] = {"save", "cfg/config.cfg"};
@@ -629,26 +629,31 @@ static void put_filetime(uint32_t at, uint64_t ft)
     U32(at + 4) = (uint32_t)(ft >> 32);
 }
 
-// Fills WIN32_FIND_DATAA from the next matching entry; 0 when there is none.
-static int find_next(struct find *f, uint32_t data)
+// Fill WIN32_FIND_DATAA from the exact object that is actually opened.
+static void find_data(uint32_t data,const char *name,const struct stat *st)
 {
+    memset(G(data),0,320);
+    U32(data)=S_ISDIR(st->st_mode)?0x10:0x80;
+    put_filetime(data+4,unix_to_filetime(st->st_birthtimespec.tv_sec,st->st_birthtimespec.tv_nsec));
+    put_filetime(data+12,unix_to_filetime(st->st_atimespec.tv_sec,st->st_atimespec.tv_nsec));
+    put_filetime(data+20,unix_to_filetime(st->st_mtimespec.tv_sec,st->st_mtimespec.tv_nsec));
+    U32(data+28)=(uint32_t)((uint64_t)st->st_size>>32);
+    U32(data+32)=(uint32_t)st->st_size;
+    put_str(data+44,260,name);
+}
+
+// Fills WIN32_FIND_DATAA from the next matching entry; 0 when there is none.
+static int find_next(struct find *f,uint32_t data)
+{
+    if(!f->dir)return 0; // a completed exact-name search
     struct dirent *de;
-    int all = !strcmp(f->pattern, "*.*") || !strcmp(f->pattern, "*");  // "*.*" also matches names without a dot
-    while ((de = readdir(f->dir))) {
-        if (!all && fnmatch(f->pattern, de->d_name, FNM_CASEFOLD)) continue;
-        char path[2048];
-        struct stat st;
-        snprintf(path, sizeof path, "%s/%s", f->dir_path, de->d_name);
-        if (stat(path, &st)) continue;
-        memset(G(data), 0, 320);
-        U32(data) = S_ISDIR(st.st_mode) ? 0x10 : 0x80;  // DIRECTORY / NORMAL
-        put_filetime(data + 4, unix_to_filetime(st.st_birthtimespec.tv_sec, st.st_birthtimespec.tv_nsec));
-        put_filetime(data + 12, unix_to_filetime(st.st_atimespec.tv_sec, st.st_atimespec.tv_nsec));
-        put_filetime(data + 20, unix_to_filetime(st.st_mtimespec.tv_sec, st.st_mtimespec.tv_nsec));
-        U32(data + 28) = (uint32_t)((uint64_t)st.st_size >> 32);
-        U32(data + 32) = (uint32_t)st.st_size;
-        put_str(data + 44, 260, de->d_name);
-        return 1;
+    int all=!strcmp(f->pattern,"*.*")||!strcmp(f->pattern,"*");
+    while((de=readdir(f->dir))){
+        if(!all&&fnmatch(f->pattern,de->d_name,FNM_CASEFOLD))continue;
+        char path[2048];struct stat st;
+        snprintf(path,sizeof path,"%s/%s",f->dir_path,de->d_name);
+        if(stat(path,&st))continue;
+        find_data(data,de->d_name,&st);return 1;
     }
     return 0;
 }
@@ -657,6 +662,20 @@ uint32_t bl_k32_FindFirstFileA_c(uint32_t name, uint32_t data)
 {
     char win[1024], host[1024];
     snprintf(win, sizeof win, "%s", (const char *)G(name));
+    // A non-wildcard lookup must resolve the complete Windows path, including
+    // redirected config.cfg/saves. Enumerating its unredirected parent caused
+    // _stat to disagree with CreateFile on iPad.
+    if(!strpbrk(win,"*?")){
+        struct stat st;
+        if(!bl_path_to_host(win,host,sizeof host)||!strcmp(host,"/dev/null")||stat(host,&st)){
+            bl_set_last_error(BL_ERROR_FILE_NOT_FOUND);return BL_INVALID_HANDLE;
+        }
+        struct find *exact=calloc(1,sizeof *exact);
+        if(!exact){bl_set_last_error(BL_ERROR_NOT_ENOUGH_MEMORY);return BL_INVALID_HANDLE;}
+        const char *base=strrchr(host,'/');
+        find_data(data,base?base+1:host,&st);
+        return bl_handle_new(BL_H_FIND,exact);
+    }
     char *sep = strrchr(win, '\\'), *sep2 = strrchr(win, '/');
     if (sep2 > sep) sep = sep2;
     struct find *f = calloc(1, sizeof *f);
@@ -693,7 +712,7 @@ uint32_t bl_k32_FindClose_c(uint32_t h)
 {
     struct find *f = bl_handle_get(h, BL_H_FIND);
     if (!f) return 0;
-    closedir(f->dir);
+    if(f->dir)closedir(f->dir);
     free(f);
     bl_handle_free(h);
     return 1;
