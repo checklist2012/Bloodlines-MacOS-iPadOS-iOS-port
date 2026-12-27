@@ -161,22 +161,22 @@ void bl_path_full(const char *win, char *out, size_t cap)
 //   \<mod>\cfg\config.cfg   -> <data>/<mod>/cfg/config.cfg
 // Existing saves and config.cfg are copied there on the first start.
 static char data_dir[1024];
+static int recovered_config[2];
 
 const char *bl_data_dir(void) { return data_dir; }
 
-static void make_data_dirs(const char *mod)
+// Create the writable overlay, reusing existing spellings for every component.
+static int make_data_dirs(const char *mod)
 {
-    static char last[256];
-    if (!strcasecmp(last, mod)) return;
-    snprintf(last, sizeof last, "%s", mod);
     char p[1300];
-    mkdir(data_dir, 0755);
-    snprintf(p, sizeof p, "%s/%s", data_dir, mod);
-    mkdir(p, 0755);
-    snprintf(p, sizeof p, "%s/%s/save", data_dir, mod);
-    mkdir(p, 0755);
-    snprintf(p, sizeof p, "%s/%s/cfg", data_dir, mod);
-    mkdir(p, 0755);
+    if (mkdir(data_dir, 0755) && errno != EEXIST) return 0;
+    static const char *const subdirs[] = {"", "/save", "/cfg"};
+    for (size_t i = 0; i < sizeof subdirs / sizeof subdirs[0]; i++) {
+        int n = snprintf(p, sizeof p, "%s/%s%s", data_dir, mod, subdirs[i]);
+        if (n < 0 || (size_t)n >= sizeof p || !bl_resolve_path_case(p, strlen(data_dir))) return 0;
+        if (mkdir(p, 0755) && errno != EEXIST) return 0;
+    }
+    return 1;
 }
 
 // `rest` is the path below the game folder, starting with a backslash.
@@ -189,18 +189,44 @@ static int data_path(const char *rest, char *host, size_t cap)
     const char *tail;
     if (!strncasecmp(sub, "save", 4) && (sub[4] == 0 || sub[4] == '\\'))
         tail = sub + 4;
-    else if (!strcasecmp(sub, "cfg\\config.cfg"))
+    else if (!strcasecmp(sub, "cfg\\config.cfg") ||
+             !strcasecmp(sub, "cfg\\config.cfg.tmp") ||
+             !strcasecmp(sub, "cfg\\config.cfg.bak") ||
+             !strcasecmp(sub, "cfg\\config.tmp"))
         tail = NULL;
     else
         return 0;
     char name[256];
     snprintf(name, sizeof name, "%.*s", (int)(sub - 1 - mod), mod);
-    make_data_dirs(name);
+    // Use the game directory's spelling when creating a new save overlay.
+    char game_mod[1300];
+    int mod_len = snprintf(game_mod, sizeof game_mod, "%s/%s", game_dir, name);
+    if (mod_len < 0 || (size_t)mod_len >= sizeof game_mod ||
+        !bl_resolve_path_case(game_mod, strlen(game_dir))) return -1;
+    snprintf(name, sizeof name, "%s", strrchr(game_mod, '/') + 1);
+    if (!make_data_dirs(name)) return -1;
     size_t n = tail ? (size_t)snprintf(host, cap, "%s/%s/save%s", data_dir, name, tail)
-                    : (size_t)snprintf(host, cap, "%s/%s/cfg/config.cfg", data_dir, name);
-    if (n >= cap) return 0;
+                    : (size_t)snprintf(host, cap, "%s/%s/cfg/%s", data_dir, name, sub + 4);
+    if (n >= cap) return -1;
     for (char *s = host + strlen(data_dir); *s; s++)
         if (*s == '\\') *s = '/';
+    if (!bl_resolve_path_case(host, strlen(data_dir))) return -1;
+    // A previous launch may have recovered an immutable or inaccessible config
+    // into a new local file. Keep all future reads and writes on that file.
+    if (!tail && !strcasecmp(sub, "cfg\\config.cfg")) {
+        char shadow[1300];
+        int len = snprintf(shadow, sizeof shadow, "%s/%s/cfg/config.bl-port.cfg", data_dir, name);
+        struct stat st;
+        int slot = !strcasecmp(name, "Vampire") ? 0 :
+                   !strcasecmp(name, "Unofficial_Patch") ? 1 : -1;
+        if (slot >= 0 && len > 0 && (size_t)len < sizeof shadow &&
+            bl_resolve_path_case(shadow, strlen(data_dir)) &&
+            (recovered_config[slot] || (!stat(shadow, &st) && S_ISREG(st.st_mode)))) {
+            recovered_config[slot] = 1;
+            if ((size_t)len >= cap) return -1;
+            snprintf(host, cap, "%s", shadow);
+        }
+    }
     return 1;
 }
 
@@ -224,8 +250,9 @@ static void migrate_data(void)
         static const char *const items[2] = {"save", "cfg/config.cfg"};
         for (int i = 0; i < 2; i++) {
             snprintf(from, sizeof from, "%s/%s/%s", game_dir, e->d_name, items[i]);
-            if (stat(from, &st)) continue;
+            if (!bl_resolve_path_case(from, strlen(game_dir)) || stat(from, &st)) continue;
             snprintf(to, sizeof to, "%s/%s/%s", data_dir, e->d_name, items[i]);
+            if (!bl_resolve_path_case(to, strlen(data_dir))) continue;
             struct stat dst;
             int fresh = stat(to, &dst) != 0;
             if (i == 0 && !fresh && S_ISDIR(dst.st_mode)) {  // created empty by an earlier run?
@@ -237,7 +264,7 @@ static void migrate_data(void)
                 if (sd) closedir(sd);
             }
             if (!fresh) continue;
-            make_data_dirs(e->d_name);
+            if (!make_data_dirs(e->d_name) || !bl_resolve_path_case(to, strlen(data_dir))) continue;
             if (i == 0) rmdir(to);  // copyfile would copy into an existing folder, not onto it
             if (copyfile(from, to, NULL, COPYFILE_ALL | (i == 0 ? COPYFILE_RECURSIVE : 0)) == 0)
                 fprintf(stderr, "[files] copied %s/%s to %s\n", e->d_name, items[i], data_dir);
@@ -271,14 +298,37 @@ static void repair_combat_bindings(const char *cmdline)
         if (data_path(win,config,sizeof config) != 1) continue;
         int status = -1;
         // If a valid persistent config is present it wins; otherwise copy the
-        // user's loose config or default config. Never create a partial cfg.
+        // user's loose config or default config, or bootstrap engine defaults.
         if (access(config,F_OK) == 0) status = bl_combat_cfg(config,config);
         else if (combat_source(mod,"config.cfg",source,sizeof source) ||
                  (mod && combat_source(0,"config.cfg",source,sizeof source)) ||
                  combat_source(mod,"config_default.cfg",source,sizeof source) ||
                  (mod && combat_source(0,"config_default.cfg",source,sizeof source)))
             status = bl_combat_cfg(source,config);
-        fprintf(stderr,"[controls] combat config %s: %s\n",combat_mods[mod],status>0?"enforced":status==0?"already enforced":"not available");
+        else status = bl_combat_cfg(NULL,config);
+        // Normal read-only files are atomically replaced above. If the file
+        // itself cannot be replaced (e.g. immutable flags), leave it intact and
+        // create a fresh writable shadow instead.
+        if (status < 0) {
+            char shadow[1300];
+            const char *slash = strrchr(config, '/');
+            if (slash) {
+                int n = snprintf(shadow, sizeof shadow, "%.*s/config.bl-port.cfg",
+                                 (int)(slash - config), config);
+                if (n > 0 && (size_t)n < sizeof shadow && strcmp(config, shadow)) {
+                    status = bl_combat_cfg(config, shadow);
+                    if (status < 0 && (errno == EACCES || errno == ENOENT || errno == EPERM))
+                        status = bl_combat_cfg(NULL, shadow);
+                    if (status >= 0) {
+                        recovered_config[mod] = 1;
+                        snprintf(config, sizeof config, "%s", shadow);
+                        fprintf(stderr,"[controls] recovered locked config into %s\n", shadow);
+                    }
+                }
+            }
+        }
+        fprintf(stderr,"[controls] combat config %s: %s\n",combat_mods[mod],status>0?"enforced":status==0?"already enforced":"failed");
+        if (status < 0) fprintf(stderr,"[controls] config %s: %s\n",config,strerror(errno));
         if (combat_source(mod,"autoexec.cfg",source,sizeof source)) {
             char *slash = strrchr(config,'/');
             if (slash) {
@@ -315,7 +365,8 @@ int bl_path_to_host(const char *win, char *host, size_t cap)
         snprintf(host, cap, "/dev/null");
         return 1;
     }
-    if (data_path(rest, host, cap)) return 1;
+    int redirected = data_path(rest, host, cap);
+    if (redirected) return redirected > 0;
     size_t n = (size_t)snprintf(host, cap, "%s%s", game_dir, rest);
     if (n >= cap) return 0;
     for (char *s = host + strlen(game_dir); *s; s++)
@@ -686,10 +737,11 @@ static void put_filetime(uint32_t at, uint64_t ft)
 }
 
 // Fill WIN32_FIND_DATAA from the exact object that is actually opened.
+static uint32_t attributes_of(const struct stat *st);
 static void find_data(uint32_t data,const char *name,const struct stat *st)
 {
     memset(G(data),0,320);
-    U32(data)=S_ISDIR(st->st_mode)?0x10:0x80;
+    U32(data)=attributes_of(st);
     put_filetime(data+4,unix_to_filetime(st->st_birthtimespec.tv_sec,st->st_birthtimespec.tv_nsec));
     put_filetime(data+12,unix_to_filetime(st->st_atimespec.tv_sec,st->st_atimespec.tv_nsec));
     put_filetime(data+20,unix_to_filetime(st->st_mtimespec.tv_sec,st->st_mtimespec.tv_nsec));
@@ -728,8 +780,10 @@ uint32_t bl_k32_FindFirstFileA_c(uint32_t name, uint32_t data)
         }
         struct find *exact=calloc(1,sizeof *exact);
         if(!exact){bl_set_last_error(BL_ERROR_NOT_ENOUGH_MEMORY);return BL_INVALID_HANDLE;}
-        const char *base=strrchr(host,'/');
-        find_data(data,base?base+1:host,&st);
+        const char *base=strrchr(win,'\\'), *slash=strrchr(win,'/');
+        if (slash && (!base || slash > base)) base=slash;
+        find_data(data,base?base+1:win,&st);
+        bl_set_last_error(BL_ERROR_SUCCESS);
         return bl_handle_new(BL_H_FIND,exact);
     }
     char *sep = strrchr(win, '\\'), *sep2 = strrchr(win, '/');

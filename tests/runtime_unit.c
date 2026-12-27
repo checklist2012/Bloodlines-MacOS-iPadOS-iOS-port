@@ -460,6 +460,12 @@ static void mouse(void)
     bl_input_mouse_button(1, 0);
     bl_IDirectInputDevice8A_GetDeviceState_c(mouse_dev, 16, state);
     check(mouse_bytes[12] == 0 && mouse_bytes[13] == 0, "dinput: both attack buttons released");
+    bl_input_mouse_button(0,1); bl_input_mouse_button(0,0);
+    bl_input_mouse_button(1,1); bl_input_mouse_button(1,0);
+    bl_IDirectInputDevice8A_GetDeviceState_c(mouse_dev,16,state);
+    check(mouse_bytes[12]==0x80 && mouse_bytes[13]==0x80,"dinput: quick taps survive one poll");
+    bl_IDirectInputDevice8A_GetDeviceState_c(mouse_dev,16,state);
+    check(mouse_bytes[12]==0 && mouse_bytes[13]==0,"dinput: quick taps release next poll");
     check(bl_u32_GetKeyState_c(1) == 0 && bl_u32_GetKeyState_c(2) == 0, "win32: both mouse buttons released");
 }
 

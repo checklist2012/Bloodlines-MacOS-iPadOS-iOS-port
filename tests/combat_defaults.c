@@ -19,11 +19,19 @@ int main(void) {
     snprintf(overlay,sizeof overlay,"%s/bl-port-autoexec.cfg",dir);
     const char original[] = "bind \"F\" \"+feed\"\r\nbind \"MOUSE1\" \"\"\r\nbind \"MOUSE2\" \"+use\"\r\nsensitivity 2";
     assert(bl_combat_cfg(cfg,cfg) == -1); assert(access(cfg,F_OK) != 0);
+    assert(bl_combat_cfg(NULL,cfg) == 1);
+    load(cfg,data,sizeof data); assert(strstr(data,"exec config_default.cfg"));
+    assert(strstr(data,"bind \"f\" \"+feed\""));
+    assert(unlink(cfg)==0);
     save(cfg, original);
     assert(bl_combat_cfg(cfg,cfg) == 1);
     load(cfg,data,sizeof data); assert(!strncmp(data,original,strlen(original)));
     assert(!strcmp(data+strlen(original),bl_combat_suffix));
     assert(bl_combat_cfg(cfg,cfg) == 0);
+    assert(chmod(cfg,0444)==0);
+    assert(bl_combat_cfg(cfg,cfg)==1);
+    struct stat mode; assert(stat(cfg,&mode)==0 && (mode.st_mode&S_IWUSR));
+    load(cfg,data,sizeof data); assert(!strcmp(data+strlen(original),bl_combat_suffix));
     save(cfg,"bind \"MOUSE1\" \"custom\"\n"); // engine rewrites config after logout
     assert(bl_combat_cfg(cfg,cfg) == 1); load(cfg,data,sizeof data);
     assert(strstr(data,"bind \"MOUSE1\" \"+attack\"\n"));
