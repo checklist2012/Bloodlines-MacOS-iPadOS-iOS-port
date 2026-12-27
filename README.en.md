@@ -12,30 +12,38 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/checklist2012/Bloodlines-iPadOS-test/blob/ipad-port/README.en.md">Open the iPhone and iPad version (iOS / iPadOS) →</a></strong><br>
-  <a href="https://github.com/checklist2012/Bloodlines-iPadOS-test/releases">View releases →</a>
+  <strong><a href="https://github.com/checklist2012/Bloodlines-MacOS-iPadOS-iOS-port/blob/ipad-port/README.en.md">Open the iPhone and iPad version (iOS / iPadOS) →</a></strong><br>
+  <a href="https://github.com/checklist2012/Bloodlines-MacOS-iPadOS-iOS-port/releases">View releases →</a>
 </p>
 
 **Minimum OS: macOS 26.0, Apple Silicon.** The mobile version requires iOS / iPadOS 26.0 or later.
 
 Based on [Bloodlines-MacOS-Metal](https://github.com/Alyx-ML/Bloodlines-MacOS-Metal). Static recompilation of the original x86 DLLs to native Apple Silicon, with Direct3D 9 translated to Metal.
 
+## Gameplay demo
+
+Gameplay recorded on macOS.
+
+![Bloodlines on Mac](assets/demo/macos-gameplay.gif)
+
+[Watch the video (MP4)](assets/demo/macos-gameplay.mp4)
+
 ## Installation
 
-Author-provided builds (when available): **Proton Drive** — <!-- Insert Proton Drive link here -->
+**[Download Bloodlines.app.zip for macOS (Proton Drive) →](https://drive.proton.me/urls/RRGGKYT740#GKRhJKVk12dt)**
 
 1. Download `Bloodlines.app.zip` for Apple Silicon Mac.
 2. Extract the application and move it to Applications.
 3. Copy your licensed game files into `~/Library/Application Support/Bloodlines/Game` or select your game folder on first launch.
 
-Full game packages are not published in GitHub Releases. Use only builds and files you are authorized to use.
+Prebuilt packages are hosted on Proton Drive, not in GitHub Releases. Use only builds and files you are authorized to use.
 
 ## Build from source
 
 Requirements: Apple Silicon Mac with macOS 26+, Xcode, Homebrew LLVM, LDC, Python 3 and Git. Required DLL/ASI hashes must match [modules/hashes.txt](modules/hashes.txt). Unsupported inputs must not be forced past validation.
 
 ```sh
-git clone --recursive https://github.com/checklist2012/Bloodlines-iPadOS-test.git Bloodlines-MacOS-Metal
+git clone --recursive https://github.com/checklist2012/Bloodlines-MacOS-iPadOS-iOS-port.git Bloodlines-MacOS-Metal
 cd Bloodlines-MacOS-Metal
 brew install llvm ldc
 export LLVM="$(brew --prefix llvm)/bin"
