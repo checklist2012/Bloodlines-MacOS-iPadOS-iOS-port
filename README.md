@@ -1,6 +1,5 @@
-<p align="center"><img src="assets/branding/banner.png" alt="Bloodlines for iPadOS" width="100%"></p>
-
-# Bloodlines for iPadOS
+<p align="center"><img src="assets/branding/AppIcon.png" alt="Bloodlines" width="144"></p>
+<h1 align="center">Bloodlines for iPadOS</h1>
 
 Native ARM64 / Metal runtime for your own legally obtained copy of the 2004 game. Based on [Bloodlines-MacOS-Metal](https://github.com/Alyx-ML/Bloodlines-MacOS-Metal). Static recompilation, no JIT or jailbreak required by the runtime. Tested in development on iPad A16; this release is a **candidate**, not a device-certified stable build.
 
@@ -92,4 +91,8 @@ Back up Documents/Saves before upgrading. No need to recopy the game for a runti
 - [Porting notes](PORTING_LOG.md)
 - [Supported module SHA-256 values](modules/hashes.txt)
 
-The artwork is an original gothic chibi vampire mascot. The game and its trademarks belong to their respective owners; this is an unofficial compatibility project.
+The game and its trademarks belong to their respective owners; this is an unofficial compatibility project.
+
+## Artwork credits
+
+Logo artwork by **zer0h**. Used here on a fair-use basis as project identification; all rights remain with their respective owners.

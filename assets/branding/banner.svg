@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360">
-<defs><linearGradient id="g"><stop stop-color="#181520"/><stop offset="1" stop-color="#452f42"/></linearGradient></defs>
-<rect width="1280" height="360" rx="24" fill="url(#g)"/>
-<path d="M60 276h780" stroke="#704658" stroke-width="2"/><path d="M60 282h130" stroke="#d88c98" stroke-width="4"/>
-<text x="64" y="160" fill="#f4dedc" font-family="Georgia, serif" font-weight="bold" font-size="102" letter-spacing="3">Bloodlines</text>
-<text x="70" y="224" fill="#cfa7b3" font-family="Helvetica, sans-serif" font-size="28" letter-spacing="5">NATIVE iPadOS PORT</text>
-<text x="70" y="318" fill="#bba7b6" font-family="Helvetica, sans-serif" font-size="21">ARM64  /  Metal  /  Static recompilation</text>
-<image x="900" y="14" width="330" height="330" href="mascot.svg"/>
-</svg>
