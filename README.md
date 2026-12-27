@@ -1,13 +1,29 @@
-<p align="center"><img src="assets/branding/AppIcon.png" alt="Bloodlines" width="144"></p>
-<h1 align="center">Bloodlines for iPadOS</h1>
+**Русский** | [English](README.en.md)
 
-Native ARM64 / Metal runtime for your own legally obtained copy of the 2004 game. Based on [Bloodlines-MacOS-Metal](https://github.com/Alyx-ML/Bloodlines-MacOS-Metal). Static recompilation, no JIT or jailbreak required by the runtime. Tested in development on iPad A16; this release is a **candidate**, not a device-certified stable build.
+<p align="center">
+  <img src="assets/branding/AppIcon.png" width="220" alt="Bloodlines">
+</p>
 
-**The repository contains no game files or recompiled game code.** The full game app must be built privately on your Mac from supported original DLLs. Public release probe binaries contain only synthetic tests, not the game.
+<h1 align="center">Bloodlines</h1>
 
-## 1. Build on your Mac
+<p align="center">
+  <strong>Bloodlines на iPad. Нативно, без JIT.</strong><br>
+  Нативный ARM64-порт Vampire: The Masquerade – Bloodlines на iPadOS.
+</p>
 
-Requirements: Apple Silicon Mac, Xcode with iPhoneOS SDK 26 or newer, Homebrew, Python 3, Git, and your own supported GOG game data. Unofficial Patch 11.1 is preferred; certain 12.0 DLLs are also supported, but Windows Loader.exe fixes are not automatically reproduced.
+Основано на [Bloodlines-MacOS-Metal](https://github.com/Alyx-ML/Bloodlines-MacOS-Metal). Статическая перекомпиляция, Metal, без JIT и jailbreak для работы runtime. Порт тестировался в разработке на iPad A16; текущие версии — релиз-кандидаты.
+
+[Версия для macOS](https://github.com/checklist2012/Bloodlines-iPadOS-test/tree/main) · [Релизы](https://github.com/checklist2012/Bloodlines-iPadOS-test/releases)
+
+## Установка
+
+Если у вас уже есть собственная совместимая полноценная сборка `.ipa` или `.app`, достаточно установить её обычным способом, затем скопировать свои лицензионные файлы игры в папку Game. Повторно компилировать DLL для уже собранного совместимого приложения не нужно.
+
+**В Releases пока публикуются исходники и диагностические сборки (probe), если их успешно собрал CI.** Probe не является игрой. Полноценную сборку необходимо сначала сделать на Mac из своих DLL. В репозитории нет файлов игры или перекомпилированного игрового кода.
+
+## Сборка из исходников
+
+Нужны Mac на Apple Silicon, Xcode с iPhoneOS SDK 26+, Homebrew, Python 3, Git и собственная совместимая GOG-версия игры. Предпочтителен Unofficial Patch 11.1; поддерживаются отдельные DLL 12.0, но исправления Windows Loader.exe автоматически не воспроизводятся.
 
 ```sh
 git clone --recursive -b ipad-port https://github.com/checklist2012/Bloodlines-iPadOS-test.git Bloodlines-iPadOS
@@ -18,7 +34,7 @@ xcode-select -p
 xcrun --sdk iphoneos --show-sdk-version
 ```
 
-Set your actual game directory. Before compiling, **every required module must have a matching SHA-256** in [modules/hashes.txt](modules/hashes.txt). Different DLL builds may contain different addresses and must not be forced past this validation.
+Укажите свой каталог игры. **SHA-256 каждого необходимого DLL/ASI должен совпадать** с одной из записей в [modules/hashes.txt](modules/hashes.txt). Не обходите проверку: несовместимые версии имеют другие адреса.
 
 ```sh
 GAME="$HOME/Downloads/VtMBUP"
@@ -27,28 +43,29 @@ sh tools/build_ios.sh "$GAME"
 open build/ios/app
 ```
 
-The build converts each supported DLL/ASI to ARM64, links the runtime and produces:
+Результат сборки:
 
 - `build/ios/app/Bloodlines.app`
 - `build/ios/app/Bloodlines.ipa`
 
-The IPA defaults to unsigned for your normal signing/import workflow. It does not contain game data; copy that separately. Keep the locally linked files private. For a runtime-only update with unchanged validated modules/toolchain, use:
+IPA по умолчанию не подписана. Используйте свой обычный способ подписи или импорта. Файлы игры копируются отдельно; локально слинкованную сборку храните у себя.
+
+Для обновления только runtime, если версии DLL и инструментов не менялись:
+
 ```sh
 git pull --ff-only
 export LLVM="$(brew --prefix llvm)/bin"
 REUSE_MODULES=1 sh tools/build_ios.sh "$HOME/Downloads/VtMBUP"
 ```
-For a new DLL version, translator change or first build, omit `REUSE_MODULES`.
 
-## 2. Install and copy your game data
+При первой сборке, замене DLL или транслятора уберите `REUSE_MODULES`.
 
-Import the locally built IPA in your already configured LiveContainer or use normal compatible device signing. Open Bloodlines once but do not press Start. The app creates its Documents/Game directory.
+## Файлы игры
 
-With regular installation: Files → On My iPad → Bloodlines → Game.
+Установите локальную IPA в настроенный LiveContainer либо обычным способом с совместимой подписью. Откройте Bloodlines один раз, не нажимая Start: приложение создаст папку Documents/Game.
 
-With LiveContainer: use the **data container belonging to Bloodlines**, rather than LiveContainer's own Documents/Game folder. In Files, locate LiveContainer's per-app data storage; its layout can vary by version. A typical nested layout is `LiveContainer/Data/Application/<Bloodlines container>/Documents/Game` (some versions expose the data folders under a different parent). Use the container created at first launch; never copy into another app's container or move existing saves. The launcher reports the relative game path it selected.
-
-The game root must look like this:
+- Обычная установка: Файлы → На iPad → Bloodlines → Game.
+- LiveContainer: откройте контейнер данных **именно Bloodlines**, а не общую папку LiveContainer. Типичный путь: `LiveContainer/Data/Application/<контейнер Bloodlines>/Documents/Game`. Расположение зависит от версии LiveContainer; используйте контейнер, созданный при первом запуске. Лаунчер сообщает найденный относительный путь игры.
 
 ```text
 Documents/
@@ -62,37 +79,37 @@ Documents/
 │   │   ├── maps/
 │   │   ├── cfg/
 │   │   └── ...
-│   └── (rest of your original game installation)
-├── Saves/                     (created by the app)
-└── vamplog.txt                (created when Start is tapped)
+│   └── (остальные файлы вашей игры)
+├── Saves/
+└── vamplog.txt
 ```
 
-Copy your game installation as-is; do not rename directories to lower case or create empty patch folders. Game and Games are recognized, including one extra enclosing folder. The launcher reports **Unofficial Patch detected** and adds `-game Unofficial_Patch` when the real mod tree is present. If not detected, fix the directory layout before starting; the base game is the fallback.
+Копируйте игру без изменения имён и регистра папок. Поддерживаются Game и Games, а также одна дополнительная вложенная папка. При наличии полноценного Unofficial Patch лаунчер покажет **Unofficial Patch detected** и запустит игру с `-game Unofficial_Patch`. Если мод не найден, используйте правильную структуру каталогов.
 
-## 3. Play
+## Управление
 
-- Left side: floating movement joystick; right side: floating look joystick.
-- WASD toggles the optional movement buttons. Feed = F, Fire/Alt = mouse buttons, Inv = I.
-- Audio is enabled by default. Choose a 30 or 60 FPS cap before Start; 30 is a useful option for consistent frame times on A16.
-- Developer console is enabled by default (`-console`). Tap **~** to toggle it, then **Keys** to type using the iPad keyboard.
-- For character names, terminals or keypads, select the in-game text field first, then tap **Keys**.
-- First launch installs touch action bindings in the writable config once. Subsequent in-game rebinding is preserved. The runtime skips startup movie playback; this does not remove in-game story cinematics.
+- Левый плавающий стик — движение, правый — обзор.
+- WASD включает дополнительные кнопки. Feed — F, Fire/Alt — кнопки мыши, Inv — I.
+- Звук включён по умолчанию; можно выбрать ограничение 30 или 60 FPS.
+- Консоль включена по умолчанию (`-console`). Кнопка **~** открывает её, **Keys** — клавиатуру iPad.
+- Для ввода имени, работы с терминалом или кодовой панелью сначала выберите поле ввода в игре, затем нажмите Keys.
+- При первом запуске устанавливаются бинды сенсорного управления; последующие изменения сохраняются. Пропускаются стартовые видеоролики, но не сюжетные сцены.
 
-## 4. Crash reports and troubleshooting
+## Диагностика
 
-After a crash, reopen Bloodlines **without pressing Start** and tap **Share last log**. Or copy `vamplog.txt` from the app's Documents folder. The previous run is kept as `vamplog.previous.txt`. For an abrupt termination without a logged exception, also check Settings → Privacy & Security → Analytics & Improvements → Analytics Data for the matching app/LiveContainer crash or JetsamEvent. Remove personal identifiers before sharing if desired.
+После вылета откройте Bloodlines **не нажимая Start** и выберите Share last log. Либо отправьте `vamplog.txt` из Documents. Предыдущий лог — `vamplog.previous.txt`. При аварийном завершении без исключения проверьте также Настройки → Конфиденциальность и безопасность → Аналитика и улучшения → Данные аналитики, найдите отчёт приложения/LiveContainer или JetsamEvent.
 
-Back up Documents/Saves before upgrading. No need to recopy the game for a runtime-only update when the data container is preserved.
+Перед обновлением сделайте резервную копию Documents/Saves. Если контейнер данных сохранён, повторно копировать игру при обновлении runtime не нужно.
 
-## Development
+## Разработка
 
-- [iPadOS technical build and diagnostics](ios/README.md)
-- [Original macOS instructions (archived)](docs/UPSTREAM-MACOS.md)
-- [Porting notes](PORTING_LOG.md)
-- [Supported module SHA-256 values](modules/hashes.txt)
+- [Сборка и диагностика iPadOS](ios/README.md)
+- [Документация оригинального macOS-порта](docs/UPSTREAM-MACOS.md)
+- [История портирования](PORTING_LOG.md)
+- [Поддерживаемые SHA-256](modules/hashes.txt)
 
-The game and its trademarks belong to their respective owners; this is an unofficial compatibility project.
+Права на игру и товарные знаки принадлежат их владельцам. Это неофициальный проект совместимости.
 
-## Artwork credits
+## Авторство
 
-Logo artwork by **zer0h**. Used here on a fair-use basis as project identification; all rights remain with their respective owners.
+Автор логотипа — **zer0h**. Изображение используется для идентификации проекта на основании fair use; все права остаются у правообладателей.
