@@ -11,6 +11,8 @@
   Native ARM64 port of Vampire: The Masquerade – Bloodlines for iPadOS.
 </p>
 
+**Minimum OS: iPadOS 26.0 (arm64, iPad only).** iPhone is not supported.
+
 Native ARM64 / Metal runtime for your own legally obtained copy of the 2004 game. Based on [Bloodlines-MacOS-Metal](https://github.com/Alyx-ML/Bloodlines-MacOS-Metal). Static recompilation, no JIT or jailbreak required by the runtime. Tested in development on iPad A16; this release is a **candidate**, not a device-certified stable build.
 
 **The repository contains no game files or recompiled game code.** The full game app must be built privately on your Mac from supported original DLLs. Public release probe binaries contain only synthetic tests, not the game.

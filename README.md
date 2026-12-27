@@ -11,6 +11,8 @@
   Нативный ARM64-порт Vampire: The Masquerade – Bloodlines на iPadOS.
 </p>
 
+**Минимальная версия: iPadOS 26.0 (arm64, только iPad).** iPhone не поддерживается.
+
 Основано на [Bloodlines-MacOS-Metal](https://github.com/Alyx-ML/Bloodlines-MacOS-Metal). Статическая перекомпиляция, Metal, без JIT и jailbreak для работы runtime. Порт тестировался в разработке на iPad A16; текущие версии — релиз-кандидаты.
 
 [Версия для macOS](https://github.com/checklist2012/Bloodlines-iPadOS-test/tree/main) · [Релизы](https://github.com/checklist2012/Bloodlines-iPadOS-test/releases)
