@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "bl_bsp.h"
+#include "bl_path_case.h"
 #include "bl_cocoa.h"
 #include "bl_win32.h"
 
