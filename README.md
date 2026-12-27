@@ -12,11 +12,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/checklist2012/Bloodlines-iPadOS-test/tree/main"><kbd>&nbsp; macOS · Mac &nbsp;</kbd></a>
-  &nbsp;
-  <a href="https://github.com/checklist2012/Bloodlines-iPadOS-test/tree/ipad-port"><kbd>&nbsp; iOS / iPadOS · iPhone и iPad &nbsp;</kbd></a>
-  &nbsp;
-  <a href="https://github.com/checklist2012/Bloodlines-iPadOS-test/releases"><kbd>&nbsp; Релизы &nbsp;</kbd></a>
+  <strong><a href="https://github.com/checklist2012/Bloodlines-iPadOS-test/tree/ipad-port">Перейти к версии для iPhone и iPad (iOS / iPadOS) →</a></strong><br>
+  <a href="https://github.com/checklist2012/Bloodlines-iPadOS-test/releases">Посмотреть релизы →</a>
 </p>
 
 **Минимальная версия: macOS 26.0, Apple Silicon.** Для мобильной версии требуется iOS / iPadOS 26.0 или новее.

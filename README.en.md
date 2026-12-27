@@ -12,11 +12,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/checklist2012/Bloodlines-iPadOS-test/blob/main/README.en.md"><kbd>&nbsp; macOS · Mac &nbsp;</kbd></a>
-  &nbsp;
-  <a href="https://github.com/checklist2012/Bloodlines-iPadOS-test/blob/ipad-port/README.en.md"><kbd>&nbsp; iOS / iPadOS · iPhone &amp; iPad &nbsp;</kbd></a>
-  &nbsp;
-  <a href="https://github.com/checklist2012/Bloodlines-iPadOS-test/releases"><kbd>&nbsp; Releases &nbsp;</kbd></a>
+  <strong><a href="https://github.com/checklist2012/Bloodlines-iPadOS-test/blob/ipad-port/README.en.md">Open the iPhone and iPad version (iOS / iPadOS) →</a></strong><br>
+  <a href="https://github.com/checklist2012/Bloodlines-iPadOS-test/releases">View releases →</a>
 </p>
 
 **Minimum OS: macOS 26.0, Apple Silicon.** The mobile version requires iOS / iPadOS 26.0 or later.
