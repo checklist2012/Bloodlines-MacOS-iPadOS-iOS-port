@@ -11,11 +11,17 @@
   Native ARM64 port of Vampire: The Masquerade – Bloodlines for macOS.
 </p>
 
+<p align="center">
+  <a href="https://github.com/checklist2012/Bloodlines-iPadOS-test/blob/main/README.en.md"><kbd>&nbsp; macOS · Mac &nbsp;</kbd></a>
+  &nbsp;
+  <a href="https://github.com/checklist2012/Bloodlines-iPadOS-test/blob/ipad-port/README.en.md"><kbd>&nbsp; iOS / iPadOS · iPhone &amp; iPad &nbsp;</kbd></a>
+  &nbsp;
+  <a href="https://github.com/checklist2012/Bloodlines-iPadOS-test/releases"><kbd>&nbsp; Releases &nbsp;</kbd></a>
+</p>
+
 **Minimum OS: macOS 26.0, Apple Silicon.** The mobile version requires iOS / iPadOS 26.0 or later.
 
 Based on [Bloodlines-MacOS-Metal](https://github.com/Alyx-ML/Bloodlines-MacOS-Metal). Static recompilation of the original x86 DLLs to native Apple Silicon, with Direct3D 9 translated to Metal.
-
-[iPadOS version](https://github.com/checklist2012/Bloodlines-iPadOS-test/tree/ipad-port) · [Releases](https://github.com/checklist2012/Bloodlines-iPadOS-test/releases)
 
 ## Installation
 
