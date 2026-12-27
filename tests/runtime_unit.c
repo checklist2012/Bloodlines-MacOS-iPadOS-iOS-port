@@ -113,6 +113,8 @@ uint32_t bl_IDirectInputDevice8A_Acquire_c(uint32_t self);
 uint32_t bl_IDirectInputDevice8A_Unacquire_c(uint32_t self);
 uint32_t bl_IDirectInputDevice8A_GetDeviceState_c(uint32_t self, uint32_t size, uint32_t data);
 void bl_input_mouse_move(int dx, int dy);
+void bl_input_mouse_button(int button, int down);
+uint32_t bl_u32_GetKeyState_c(uint32_t key);
 
 static uint32_t guest_str(const char *s)
 {
@@ -452,6 +454,18 @@ static void mouse(void)
     bl_IDirectInputDevice8A_Acquire_c(mouse_dev);
     bl_IDirectInputDevice8A_GetDeviceState_c(mouse_dev, 16, state);
     check(axes[0] == 0 && axes[1] == 0, "dinput: motion unread at unacquire is dropped");
+    bl_input_mouse_button(0, 1);
+    bl_input_mouse_button(1, 1);
+    bl_IDirectInputDevice8A_GetDeviceState_c(mouse_dev, 16, state);
+    uint8_t *mouse_bytes = bl_g2h(state);
+    check(mouse_bytes[12] == 0x80 && mouse_bytes[13] == 0x80, "dinput: primary and secondary attack down");
+    check(bl_u32_GetKeyState_c(1) == 0xffff8000u && bl_u32_GetKeyState_c(2) == 0xffff8000u,
+          "win32: both mouse buttons visible while held");
+    bl_input_mouse_button(0, 0);
+    bl_input_mouse_button(1, 0);
+    bl_IDirectInputDevice8A_GetDeviceState_c(mouse_dev, 16, state);
+    check(mouse_bytes[12] == 0 && mouse_bytes[13] == 0, "dinput: both attack buttons released");
+    check(bl_u32_GetKeyState_c(1) == 0 && bl_u32_GetKeyState_c(2) == 0, "win32: both mouse buttons released");
 }
 
 static void shader_loops(void)

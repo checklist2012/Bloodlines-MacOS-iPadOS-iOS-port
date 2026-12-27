@@ -114,6 +114,8 @@ Copy your game installation as-is; do not rename directories to lower case or cr
 - For character names, terminals or keypads, select the in-game text field first, then tap **Keys**.
 - First launch installs touch action bindings in the writable config once. Subsequent in-game rebinding is preserved. The runtime skips startup movie playback; this does not remove in-game story cinematics.
 
+On the first launch after updating, the port repairs `MOUSE1` (`+attack`) and `MOUSE2` (`+attack2`) in the writable copy of `config.cfg` once. Other settings are preserved, and later custom bindings are not overwritten.
+
 ## 4. Crash reports and troubleshooting
 
 After a crash, reopen Bloodlines **without pressing Start** and tap **Share last log**. Or copy `vamplog.txt` from the app's Documents folder. The previous run is kept as `vamplog.previous.txt`. For an abrupt termination without a logged exception, also check Settings → Privacy & Security → Analytics & Improvements → Analytics Data for the matching app/LiveContainer crash or JetsamEvent. Remove personal identifiers before sharing if desired.

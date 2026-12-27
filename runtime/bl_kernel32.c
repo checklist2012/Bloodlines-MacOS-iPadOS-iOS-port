@@ -2,6 +2,7 @@
 // Threads and synchronization are in bl_thread.c.
 #include <copyfile.h>
 #include <TargetConditionals.h>
+#include "bl_combat_defaults.h"
 #if TARGET_OS_IOS
 #include "bl_ios_defaults.h"
 #endif
@@ -281,6 +282,39 @@ static void install_touch_defaults(const char *cmdline)
     fprintf(stderr,"[controls] touch defaults: %s (%s)\n",status>0?"installed":status==0?"already installed":"failed",mod);
 }
 #endif
+
+
+static void repair_combat_bindings(const char *cmdline)
+{
+    const char *opt = getenv("BL_REPAIR_COMBAT");
+    if (!data_dir[0] || (opt && !strcmp(opt, "0"))) return;
+    // Only the two supported game trees, with the same -game selection as boot.
+    const char *mod = cmdline && (strcasestr(cmdline, "-game Unofficial_Patch") ||
+                                  strcasestr(cmdline, "-game \"Unofficial_Patch\""))
+                      ? "Unofficial_Patch" : "Vampire";
+    char win[320], config[1300], marker[1400];
+    snprintf(win, sizeof win, "\\%s\\cfg\\config.cfg", mod);
+    if (data_path(win, config, sizeof config) != 1) {
+        fprintf(stderr, "[controls] Combat: cannot resolve writable config for %s\n", mod);
+        return;
+    }
+    // The overlay might not exist yet. Preserve full config contents; never
+    // create a desktop config containing only a single binding.
+    if (access(config, F_OK) != 0) {
+        const char *mods[] = {mod, "Vampire", mod, "Vampire"};
+        const char *names[] = {"config.cfg", "config.cfg", "config_default.cfg", "config_default.cfg"};
+        for (size_t i = 0; i < sizeof mods / sizeof mods[0]; i++) {
+            char source[1300];
+            int n = snprintf(source, sizeof source, "%s/%s/cfg/%s", game_dir, mods[i], names[i]);
+            if (n > 0 && (size_t)n < sizeof source && bl_resolve_path_case(source, strlen(game_dir)) &&
+                access(source, R_OK) == 0 && copyfile(source, config, NULL, COPYFILE_DATA) == 0) break;
+        }
+    }
+    snprintf(marker, sizeof marker, "%s.combat-v1", config);
+    int status = bl_repair_combat_bindings(config, marker);
+    fprintf(stderr, "[controls] MOUSE1/+attack and MOUSE2/+attack2: %s (%s)\n",
+            status > 0 ? "repaired" : status == 0 ? "already repaired" : "could not repair config", mod);
+}
 
 int bl_path_to_host(const char *win, char *host, size_t cap)
 {
@@ -1432,6 +1466,7 @@ void bl_win32_init(const char *dir, const char *cmdline)
 #if TARGET_OS_IOS
     install_touch_defaults(cmdline);
 #endif
+    repair_combat_bindings(cmdline);
     char buf[1024];
     snprintf(buf, sizeof buf, "\"%s\\vampire.exe\"%s%s", BL_WIN_ROOT, cmdline && *cmdline ? " " : "",
              cmdline ? cmdline : "");
