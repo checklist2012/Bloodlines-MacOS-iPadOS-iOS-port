@@ -12,8 +12,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/checklist2012/Bloodlines-iPadOS-test/blob/main/README.en.md">Open the Mac version (macOS) →</a></strong><br>
-  <a href="https://github.com/checklist2012/Bloodlines-iPadOS-test/releases">View releases →</a>
+  <strong><a href="https://github.com/checklist2012/Bloodlines-MacOS-iPadOS-iOS-port/blob/main/README.en.md">Open the Mac version (macOS) →</a></strong><br>
+  <a href="https://github.com/checklist2012/Bloodlines-MacOS-iPadOS-iOS-port/releases">View releases →</a>
 </p>
 
 **Minimum OS: iOS / iPadOS 26.0 (arm64).** One universal IPA for iPhone and iPad. Physical iPhone testing is still pending.
@@ -32,21 +32,21 @@ Gameplay recorded on an iPad A16.
 
 ## Installation
 
-Author-provided builds (when available): **Proton Drive** — <!-- Insert Proton Drive link here -->
+**[Download Bloodlines.ipa for iOS / iPadOS (Proton Drive) →](https://drive.proton.me/urls/BSY5768YSW#xe0xgNvkwTqD)**
 
 1. Download the universal iPhone / iPad `.ipa`.
 2. Install it through your usual signing workflow or import it into LiveContainer.
 3. Open Bloodlines once and copy your licensed game files into the Game folder.
 4. Tap Start.
 
-Full game packages are not published in GitHub Releases. Use only builds and files you are authorized to use.
+Prebuilt packages are hosted on Proton Drive, not in GitHub Releases. Use only builds and files you are authorized to use.
 
 ## 1. Build on your Mac
 
 Requirements: Apple Silicon Mac, Xcode with iPhoneOS SDK 26 or newer, Homebrew, Python 3, Git, and your own supported GOG game data. Unofficial Patch 11.1 is preferred; certain 12.0 DLLs are also supported, but Windows Loader.exe fixes are not automatically reproduced.
 
 ```sh
-git clone --recursive -b ipad-port https://github.com/checklist2012/Bloodlines-iPadOS-test.git Bloodlines-iPadOS
+git clone --recursive -b ipad-port https://github.com/checklist2012/Bloodlines-MacOS-iPadOS-iOS-port.git Bloodlines-iPadOS
 cd Bloodlines-iPadOS
 brew install llvm ldc
 export LLVM="$(brew --prefix llvm)/bin"

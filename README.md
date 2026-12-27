@@ -12,8 +12,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/checklist2012/Bloodlines-iPadOS-test/tree/main">Перейти к версии для Mac (macOS) →</a></strong><br>
-  <a href="https://github.com/checklist2012/Bloodlines-iPadOS-test/releases">Посмотреть релизы →</a>
+  <strong><a href="https://github.com/checklist2012/Bloodlines-MacOS-iPadOS-iOS-port/tree/main">Перейти к версии для Mac (macOS) →</a></strong><br>
+  <a href="https://github.com/checklist2012/Bloodlines-MacOS-iPadOS-iOS-port/releases">Посмотреть релизы →</a>
 </p>
 
 **Минимальная версия: iOS / iPadOS 26.0 (arm64).** Один универсальный IPA для iPhone и iPad. Поддержка iPhone добавлена, но ещё не проверена физически.
@@ -30,21 +30,21 @@
 
 ## Установка
 
-Готовые сборки автора (если доступны): **Proton Drive** — <!-- Вставьте ссылку Proton Drive здесь -->
+**[Скачать Bloodlines.ipa для iOS / iPadOS (Proton Drive) →](https://drive.proton.me/urls/BSY5768YSW#xe0xgNvkwTqD)**
 
 1. Скачайте универсальную `.ipa` для iPhone / iPad.
 2. Установите её обычным способом или импортируйте в LiveContainer.
 3. Откройте Bloodlines один раз и скопируйте свои лицензионные файлы игры в папку Game.
 4. Запустите игру кнопкой Start.
 
-Готовые игровые пакеты не публикуются в GitHub Releases. Используйте только сборки и файлы, которые вы вправе использовать.
+Готовые сборки размещены на Proton Drive, а не в GitHub Releases. Используйте только сборки и файлы, которые вы вправе использовать.
 
 ## Сборка из исходников
 
 Нужны Mac на Apple Silicon, Xcode с iPhoneOS SDK 26+, Homebrew, Python 3, Git и собственная совместимая GOG-версия игры. Предпочтителен Unofficial Patch 11.1; поддерживаются отдельные DLL 12.0, но исправления Windows Loader.exe автоматически не воспроизводятся.
 
 ```sh
-git clone --recursive -b ipad-port https://github.com/checklist2012/Bloodlines-iPadOS-test.git Bloodlines-iPadOS
+git clone --recursive -b ipad-port https://github.com/checklist2012/Bloodlines-MacOS-iPadOS-iOS-port.git Bloodlines-iPadOS
 cd Bloodlines-iPadOS
 brew install llvm ldc
 export LLVM="$(brew --prefix llvm)/bin"
