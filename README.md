@@ -36,6 +36,15 @@ sh tools/build_runtime.sh
 sh tools/link_boot.sh
 ```
 
+Для локальной сборки обычного приложения с иконкой:
+
+```sh
+sh tools/package_macos.sh
+open build/macos/app
+```
+
+Получится `Bloodlines.app` и `Bloodlines.app.zip`. При первом запуске выберите свой каталог игры либо положите данные в `~/Library/Application Support/Bloodlines/Game`. Архив содержит локально скомпилированный игровой код; не публикуйте его.
+
 ## Запуск
 
 ```sh

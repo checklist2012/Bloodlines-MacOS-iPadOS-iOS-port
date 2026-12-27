@@ -36,6 +36,15 @@ sh tools/build_runtime.sh
 sh tools/link_boot.sh
 ```
 
+To package a local macOS application with the project icon:
+
+```sh
+sh tools/package_macos.sh
+open build/macos/app
+```
+
+This produces `Bloodlines.app` and `Bloodlines.app.zip`. On first launch choose your game folder, or copy your data into `~/Library/Application Support/Bloodlines/Game`. The archive contains privately recompiled game code; do not publish it.
+
 ## Run
 
 ```sh
