@@ -19,7 +19,13 @@ Based on [Bloodlines-MacOS-Metal](https://github.com/Alyx-ML/Bloodlines-MacOS-Me
 
 ## Installation
 
-If you already have a compatible full build compiled from your licensed game files, use that build with your game directory. Releases currently publishes source release candidates and optional iPadOS diagnostic packages, not a ready-to-play macOS game app. No proprietary game data or recompiled game code is included. Build privately from your own supported GOG installation.
+Author-provided builds (when available): **Proton Drive** — <!-- Insert Proton Drive link here -->
+
+1. Download `Bloodlines.app.zip` for Apple Silicon Mac.
+2. Extract the application and move it to Applications.
+3. Copy your licensed game files into `~/Library/Application Support/Bloodlines/Game` or select your game folder on first launch.
+
+Full game packages are not published in GitHub Releases. Use only builds and files you are authorized to use.
 
 ## Build from source
 
