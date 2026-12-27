@@ -17,6 +17,14 @@ Native ARM64 / Metal runtime for your own legally obtained copy of the 2004 game
 
 **The repository contains no game files or recompiled game code.**
 
+## Gameplay demo
+
+Gameplay recorded on an iPad A16.
+
+![Bloodlines on iPad](assets/demo/ipad-gameplay.gif)
+
+[Watch with sound (MP4)](assets/demo/ipad-gameplay.mp4)
+
 ## Installation
 
 Author-provided builds (when available): **Proton Drive** — <!-- Insert Proton Drive link here -->

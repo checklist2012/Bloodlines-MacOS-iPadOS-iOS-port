@@ -17,6 +17,14 @@
 
 [Версия для macOS](https://github.com/checklist2012/Bloodlines-iPadOS-test/tree/main) · [Релизы](https://github.com/checklist2012/Bloodlines-iPadOS-test/releases)
 
+## Демонстрация
+
+Запись игрового процесса на iPad A16.
+
+![Bloodlines на iPad](assets/demo/ipad-gameplay.gif)
+
+[Видео со звуком (MP4)](assets/demo/ipad-gameplay.mp4)
+
 ## Установка
 
 Готовые сборки автора (если доступны): **Proton Drive** — <!-- Вставьте ссылку Proton Drive здесь -->
