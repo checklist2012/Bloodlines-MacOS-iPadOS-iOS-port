@@ -30,7 +30,7 @@ static const uint8_t guid_sys_tail[12] = {0xA0, 0xD5, 0xCF, 0x11, 0xBF, 0xC7, 0x
 
 static uint8_t keys[256];
 static int32_t mouse_dx, mouse_dy, mouse_dz;
-static uint8_t buttons[8];
+static uint8_t buttons[8], button_pending[8];
 
 // One buffered event queue per kind, as DirectInput keeps one per device.
 #define QUEUE 512
@@ -73,6 +73,9 @@ void bl_input_key(int dik, int down)
 {
     if (dik <= 0 || dik > 255) return;
     keys[dik] = down ? 0x80 : 0;
+    static unsigned feed_log;
+    if (dik == 0x21 && (feed_log++ < 16 || bl_input_trace()))
+        fprintf(stderr,"[input] Feed key F %s (acquired=%d)\n", down?"down":"up",acquired[KIND_KEYBOARD]);
     push(KIND_KEYBOARD, (uint32_t)dik, down ? 0x80 : 0);
 }
 
@@ -99,7 +102,12 @@ static const int mouse_vk[] = {0x01, 0x02, 0x04, 0x05, 0x06};
 void bl_input_mouse_button(int button, int down)
 {
     if (button < 0 || button >= 8) return;
+    if (down && !buttons[button] && acquired[KIND_MOUSE])
+        button_pending[button] = 0x80;
     buttons[button] = down ? 0x80 : 0;
+    static unsigned click_log;
+    if (button < 2 && (click_log++ < 32 || bl_input_trace()))
+        fprintf(stderr,"[input] mouse button %d %s (acquired=%d)\n",button,down?"down":"up",acquired[KIND_MOUSE]);
     if ((unsigned)button < sizeof mouse_vk / sizeof mouse_vk[0])
         bl_input_vk(mouse_vk[button], down);
     push(KIND_MOUSE, DIMOFS_BUTTON0 + (uint32_t)button, down ? 0x80 : 0);
@@ -201,7 +209,7 @@ uint32_t bl_IDirectInputDevice8A_Acquire_c(uint32_t self)
 {
     int kind = (int)dev(self)->input_kind;
     if (!acquired[kind]) TRACE("Acquire %s\n", kind_name[kind]);
-    if (!acquired[kind] && kind == KIND_MOUSE) mouse_dx = mouse_dy = mouse_dz = 0;
+    if (!acquired[kind] && kind == KIND_MOUSE) { mouse_dx = mouse_dy = mouse_dz = 0; memset(button_pending,0,sizeof button_pending); }
     acquired[kind] = 1;
     return DI_OK;
 }
@@ -212,7 +220,7 @@ uint32_t bl_IDirectInputDevice8A_Unacquire_c(uint32_t self)
     if (acquired[o->input_kind]) TRACE("Unacquire %s\n", kind_name[o->input_kind]);
     acquired[o->input_kind] = 0;
     queues[o->input_kind].count = 0;
-    if (o->input_kind == KIND_MOUSE) mouse_dx = mouse_dy = mouse_dz = 0;
+    if (o->input_kind == KIND_MOUSE) { mouse_dx = mouse_dy = mouse_dz = 0; memset(button_pending,0,sizeof button_pending); }
     return DI_OK;
 }
 
@@ -236,7 +244,13 @@ uint32_t bl_IDirectInputDevice8A_GetDeviceState_c(uint32_t self, uint32_t size, 
         // DIMOUSESTATE(2): lX, lY, lZ, then 4 (or 8) buttons; axes are motion since the last read.
         int32_t axes[3] = {mouse_dx, mouse_dy, mouse_dz};
         memcpy(p, axes, size < 12 ? size : 12);
-        if (size > 12) memcpy(p + 12, buttons, size - 12 < 8 ? size - 12 : 8);
+        if (size > 12) {
+            unsigned n = size - 12 < 8 ? size - 12 : 8;
+            for (unsigned i=0;i<n;i++) {
+                p[12+i] = buttons[i] | button_pending[i];
+                button_pending[i] = 0;
+            }
+        }
         mouse_dx = mouse_dy = mouse_dz = 0;
     }
     return DI_OK;
@@ -253,6 +267,9 @@ uint32_t bl_IDirectInputDevice8A_GetDeviceData_c(uint32_t self, uint32_t objsize
     // DIDEVICEOBJECTDATA: dwOfs, dwData, dwTimeStamp, dwSequence, uAppData (DI8).
     for (; n < want && n < q->count; n++) {
         const struct event *e = &q->e[(q->head + n) % QUEUE];
+        if (!peek && out && o->input_kind == KIND_MOUSE &&
+            e->ofs >= DIMOFS_BUTTON0 && e->ofs < DIMOFS_BUTTON0 + 8)
+            button_pending[e->ofs - DIMOFS_BUTTON0] = 0;
         if (out) {
             uint32_t *d = bl_g2h(out + n * objsize);
             memset(d, 0, objsize);

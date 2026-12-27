@@ -114,7 +114,7 @@ Copy your game installation as-is; do not rename directories to lower case or cr
 - For character names, terminals or keypads, select the in-game text field first, then tap **Keys**.
 - First launch installs touch action bindings in the writable config once. Subsequent in-game rebinding is preserved. The runtime skips startup movie playback; this does not remove in-game story cinematics.
 
-Every launch reapplies `MOUSE1` (`+attack`) and `MOUSE2` (`+attack2`) in the writable config and an overlay of any existing loose `autoexec.cfg`, without editing the original game files. In mouse-look gameplay Fire and Alt are sent directly to the engine; menus retain normal mouse clicks. On Mac, use `BL_DIRECT_COMBAT=0` to disable direct routing or `BL_REPAIR_COMBAT=0` to disable binding enforcement.
+At startup the port repairs MOUSE1 / Fire, MOUSE2 / Alt Fire and F / Feed in a local writable config, including read-only files. Original game files are unchanged. After the one-time bootstrap, Gothic settings use normal game input; menu changes are not overwritten until the next launch. On Mac: `BL_REPAIR_COMBAT=0` disables repair, `BL_DIRECT_COMBAT=1` enables experimental direct input, and `BL_INPUT_TRACE=1` enables diagnostics.
 
 ## 4. Crash reports and troubleshooting
 

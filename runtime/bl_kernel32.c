@@ -167,6 +167,7 @@ void bl_path_full(const char *win, char *out, size_t cap)
 //   \<mod>\cfg\config.cfg   -> <data>/<mod>/cfg/config.cfg
 // Existing saves and config.cfg are copied there on the first start.
 static char data_dir[1024];
+static int recovered_config[2];
 
 const char *bl_data_dir(void) { return data_dir; }
 
@@ -194,7 +195,10 @@ static int data_path(const char *rest, char *host, size_t cap)
     const char *tail;
     if (!strncasecmp(sub, "save", 4) && (sub[4] == 0 || sub[4] == '\\'))
         tail = sub + 4;
-    else if (!strcasecmp(sub, "cfg\\config.cfg"))
+    else if (!strcasecmp(sub, "cfg\\config.cfg") ||
+             !strcasecmp(sub, "cfg\\config.cfg.tmp") ||
+             !strcasecmp(sub, "cfg\\config.cfg.bak") ||
+             !strcasecmp(sub, "cfg\\config.tmp"))
         tail = NULL;
     else
         return 0;
@@ -208,11 +212,28 @@ static int data_path(const char *rest, char *host, size_t cap)
     snprintf(name, sizeof name, "%s", strrchr(game_mod, '/') + 1);
     if (!make_data_dirs(name)) return -1;
     size_t n = tail ? (size_t)snprintf(host, cap, "%s/%s/save%s", data_dir, name, tail)
-                    : (size_t)snprintf(host, cap, "%s/%s/cfg/config.cfg", data_dir, name);
+                    : (size_t)snprintf(host, cap, "%s/%s/cfg/%s", data_dir, name, sub + 4);
     if (n >= cap) return -1;
     for (char *s = host + strlen(data_dir); *s; s++)
         if (*s == '\\') *s = '/';
-    return bl_resolve_path_case(host, strlen(data_dir)) ? 1 : -1;
+    if (!bl_resolve_path_case(host, strlen(data_dir))) return -1;
+    // A previous launch may have recovered an immutable or inaccessible config
+    // into a new local file. Keep all future reads and writes on that file.
+    if (!tail && !strcasecmp(sub, "cfg\\config.cfg")) {
+        char shadow[1300];
+        int len = snprintf(shadow, sizeof shadow, "%s/%s/cfg/config.bl-port.cfg", data_dir, name);
+        struct stat st;
+        int slot = !strcasecmp(name, "Vampire") ? 0 :
+                   !strcasecmp(name, "Unofficial_Patch") ? 1 : -1;
+        if (slot >= 0 && len > 0 && (size_t)len < sizeof shadow &&
+            bl_resolve_path_case(shadow, strlen(data_dir)) &&
+            (recovered_config[slot] || (!stat(shadow, &st) && S_ISREG(st.st_mode)))) {
+            recovered_config[slot] = 1;
+            if ((size_t)len >= cap) return -1;
+            snprintf(host, cap, "%s", shadow);
+        }
+    }
+    return 1;
 }
 
 static void migrate_data(void)
@@ -308,14 +329,37 @@ static void repair_combat_bindings(const char *cmdline)
         if (data_path(win,config,sizeof config) != 1) continue;
         int status = -1;
         // If a valid persistent config is present it wins; otherwise copy the
-        // user's loose config or default config. Never create a partial cfg.
+        // user's loose config or default config, or bootstrap engine defaults.
         if (access(config,F_OK) == 0) status = bl_combat_cfg(config,config);
         else if (combat_source(mod,"config.cfg",source,sizeof source) ||
                  (mod && combat_source(0,"config.cfg",source,sizeof source)) ||
                  combat_source(mod,"config_default.cfg",source,sizeof source) ||
                  (mod && combat_source(0,"config_default.cfg",source,sizeof source)))
             status = bl_combat_cfg(source,config);
-        fprintf(stderr,"[controls] combat config %s: %s\n",combat_mods[mod],status>0?"enforced":status==0?"already enforced":"not available");
+        else status = bl_combat_cfg(NULL,config);
+        // Normal read-only files are atomically replaced above. If the file
+        // itself cannot be replaced (e.g. immutable flags), leave it intact and
+        // create a fresh writable shadow instead.
+        if (status < 0) {
+            char shadow[1300];
+            const char *slash = strrchr(config, '/');
+            if (slash) {
+                int n = snprintf(shadow, sizeof shadow, "%.*s/config.bl-port.cfg",
+                                 (int)(slash - config), config);
+                if (n > 0 && (size_t)n < sizeof shadow && strcmp(config, shadow)) {
+                    status = bl_combat_cfg(config, shadow);
+                    if (status < 0 && (errno == EACCES || errno == ENOENT || errno == EPERM))
+                        status = bl_combat_cfg(NULL, shadow);
+                    if (status >= 0) {
+                        recovered_config[mod] = 1;
+                        snprintf(config, sizeof config, "%s", shadow);
+                        fprintf(stderr,"[controls] recovered locked config into %s\n", shadow);
+                    }
+                }
+            }
+        }
+        fprintf(stderr,"[controls] combat config %s: %s\n",combat_mods[mod],status>0?"enforced":status==0?"already enforced":"failed");
+        if (status < 0) fprintf(stderr,"[controls] config %s: %s\n",config,strerror(errno));
         if (combat_source(mod,"autoexec.cfg",source,sizeof source)) {
             char *slash = strrchr(config,'/');
             if (slash) {
@@ -735,10 +779,11 @@ static void put_filetime(uint32_t at, uint64_t ft)
 }
 
 // Fill WIN32_FIND_DATAA from the exact object that is actually opened.
+static uint32_t attributes_of(const struct stat *st);
 static void find_data(uint32_t data,const char *name,const struct stat *st)
 {
     memset(G(data),0,320);
-    U32(data)=S_ISDIR(st->st_mode)?0x10:0x80;
+    U32(data)=attributes_of(st);
     put_filetime(data+4,unix_to_filetime(st->st_birthtimespec.tv_sec,st->st_birthtimespec.tv_nsec));
     put_filetime(data+12,unix_to_filetime(st->st_atimespec.tv_sec,st->st_atimespec.tv_nsec));
     put_filetime(data+20,unix_to_filetime(st->st_mtimespec.tv_sec,st->st_mtimespec.tv_nsec));
@@ -777,8 +822,10 @@ uint32_t bl_k32_FindFirstFileA_c(uint32_t name, uint32_t data)
         }
         struct find *exact=calloc(1,sizeof *exact);
         if(!exact){bl_set_last_error(BL_ERROR_NOT_ENOUGH_MEMORY);return BL_INVALID_HANDLE;}
-        const char *base=strrchr(host,'/');
-        find_data(data,base?base+1:host,&st);
+        const char *base=strrchr(win,'\\'), *slash=strrchr(win,'/');
+        if (slash && (!base || slash > base)) base=slash;
+        find_data(data,base?base+1:win,&st);
+        bl_set_last_error(BL_ERROR_SUCCESS);
         return bl_handle_new(BL_H_FIND,exact);
     }
     char *sep = strrchr(win, '\\'), *sep2 = strrchr(win, '/');

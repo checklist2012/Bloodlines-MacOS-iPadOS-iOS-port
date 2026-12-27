@@ -15,6 +15,7 @@
 #include "bl_combat_input.h"
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 #include "bl_vm.h"
 #include "llasm_cpu.h"
@@ -55,7 +56,7 @@ float bl_dialog_focus(void);
 static int combat_enabled(void)
 {
     const char *opt = getenv("BL_DIRECT_COMBAT");
-    return !opt || strcmp(opt,"0");
+    return opt && !strcmp(opt,"1");
 }
 static int combat_eligible(void)
 {
@@ -129,19 +130,28 @@ static const char *level_name(_cpu *cpu)
 static double engine_time(void) { return eng.time ? *(const double *)bl_g2h(eng.time) : 0; }
 
 // The GameUI client pointer is already used by the console pause fix. Reapply
-// binds after a menu closes, after cfg/autoexec processing, and use that same
-// supported ClientCmd path for held combat actions, independent of binds.
+// defaults once after cfg/autoexec processing; do not overwrite Gothic changes
+// when the options menu closes again. Direct commands are opt-in diagnostics.
 static void combat_rebind(_cpu *cpu)
 {
     const char *opt = getenv("BL_REPAIR_COMBAT");
     if (opt && !strcmp(opt,"0")) return;
     uint32_t globals = ui_globals(cpu), ec = globals ? u32_at(globals) : 0;
     if (!ec) return;
-    static uint32_t command;
-    uint32_t a = guest_str(&command,BL_COMBAT_BINDS);
-    bl_call_guest(cpu,bl_h2g(engine_ClientCmdOrig),BL_THISCALL,ec,1,&a);
+    // Only bootstrap once: later changes made in Gothic's options are authoritative.
+    static int applied;
+    if (applied) return;
+    applied = 1;
+    static uint32_t command[3];
+    static const char *const binds[3] = {
+        "bind MOUSE1 +attack", "bind MOUSE2 +attack2", "bind f +feed"
+    };
+    for (int i = 0; i < 3; i++) {
+        uint32_t a = guest_str(&command[i], binds[i]);
+        bl_call_guest(cpu,bl_h2g(engine_ClientCmdOrig),BL_THISCALL,ec,1,&a);
+    }
     combat_ready = 1;
-    fprintf(stderr,"[controls] engine reapplied MOUSE1/+attack and MOUSE2/+attack2\n");
+    fprintf(stderr,"[controls] engine bootstrap MOUSE1/+attack, MOUSE2/+attack2, F/+feed\n");
 }
 void bl_combat_flush(void)
 {
@@ -204,6 +214,8 @@ void bl_engine_ClientCmd(_cpu *cpu)
     uint32_t self = ecx, cmd = *(const uint32_t *)REG2PTR(esp + 4);
     if (self) combat_ready = 1;
     const char *s = cmd ? (const char *)bl_g2h(cmd) : NULL;
+    if (s && (!strncasecmp(s,"bind ",5) || !strncasecmp(s,"unbind",6)))
+        fprintf(stderr,"[controls] engine binding command: %.256s\n",s);
     eax = 1;
     // Going back to the menu the console came from does not pause again.
     if (s && reopening && !strcmp(s, "setpause")) return;
