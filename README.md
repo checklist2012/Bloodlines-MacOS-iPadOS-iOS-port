@@ -11,7 +11,7 @@
   Нативный ARM64-порт Vampire: The Masquerade – Bloodlines на iPadOS.
 </p>
 
-**Минимальная версия: iOS / iPadOS 26.0 (arm64).** Текущий пакет ориентирован на iPad; отдельная проверка iPhone не проводилась.
+**Минимальная версия: iOS / iPadOS 26.0 (arm64).** Один универсальный IPA для iPhone и iPad. Поддержка iPhone добавлена, но ещё не проверена физически.
 
 Основано на [Bloodlines-MacOS-Metal](https://github.com/Alyx-ML/Bloodlines-MacOS-Metal). Статическая перекомпиляция, Metal, без JIT и jailbreak для работы runtime. Порт тестировался в разработке на iPad A16; текущие версии — релиз-кандидаты.
 
@@ -66,7 +66,7 @@ REUSE_MODULES=1 sh tools/build_ios.sh "$HOME/Downloads/VtMBUP"
 
 Установите локальную IPA в настроенный LiveContainer либо обычным способом с совместимой подписью. Откройте Bloodlines один раз, не нажимая Start: приложение создаст папку Documents/Game.
 
-- Обычная установка: Файлы → На iPad → Bloodlines → Game.
+- Обычная установка: Файлы → На iPhone/iPad → Bloodlines → Game.
 - LiveContainer: откройте контейнер данных **именно Bloodlines**, а не общую папку LiveContainer. Типичный путь: `LiveContainer/Data/Application/<контейнер Bloodlines>/Documents/Game`. Расположение зависит от версии LiveContainer; используйте контейнер, созданный при первом запуске. Лаунчер сообщает найденный относительный путь игры.
 
 ```text

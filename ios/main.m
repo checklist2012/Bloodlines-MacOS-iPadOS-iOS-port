@@ -217,6 +217,7 @@ static NSString *find_game_root(NSString *docs) {
 @implementation BLController {
     BLGameView *_game;
     UILabel *_status;
+    UIScrollView *_launcher;
     NSString *_gameRoot;
     UIButton *_start;
     UISwitch *_audio;
@@ -234,31 +235,47 @@ static NSString *find_game_root(NSString *docs) {
 - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
 - (void)viewDidLoad {
     [super viewDidLoad]; self.view.backgroundColor=UIColor.blackColor;
+    _launcher=[UIScrollView new];_launcher.translatesAutoresizingMaskIntoConstraints=NO;
+    [self.view addSubview:_launcher];
+    UIView *panel=[UIView new];panel.translatesAutoresizingMaskIntoConstraints=NO;[_launcher addSubview:panel];
+    UILayoutGuide *safe=self.view.safeAreaLayoutGuide,*content=_launcher.contentLayoutGuide,*viewport=_launcher.frameLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [_launcher.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [_launcher.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [_launcher.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [_launcher.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+        [panel.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [panel.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+        [panel.topAnchor constraintEqualToAnchor:content.topAnchor],
+        [panel.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
+        [panel.widthAnchor constraintEqualToAnchor:viewport.widthAnchor],
+        [panel.heightAnchor constraintGreaterThanOrEqualToAnchor:viewport.heightAnchor]
+    ]];
     _status=[UILabel new]; _status.textColor=UIColor.whiteColor; _status.numberOfLines=0; _status.textAlignment=NSTextAlignmentCenter;
-    _status.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:_status];
+    _status.translatesAutoresizingMaskIntoConstraints=NO;[panel addSubview:_status];
     _start=[UIButton buttonWithType:UIButtonTypeSystem];
     NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
     [[NSFileManager defaultManager] createDirectoryAtPath:[docs stringByAppendingPathComponent:@"Game"] withIntermediateDirectories:YES attributes:nil error:nil];
-    _status.text=@"Local runtime build\nCopy your own supported game directory to Files → On My iPad → Bloodlines → Game, then press Start. The app expects the Vampire/ directory inside Game.\nAfter a crash, see vamplog.txt in the Bloodlines folder.";
+    _status.text=@"Local runtime build\nCopy your own supported game directory to Files → On My iPhone/iPad → Bloodlines → Game, then press Start. The app expects the Vampire/ directory inside Game.\nAfter a crash, see vamplog.txt in the Bloodlines folder.";
     [_start setTitle:@"Start" forState:UIControlStateNormal];
     [_start addTarget:self action:@selector(start) forControlEvents:UIControlEventTouchUpInside];
-    _start.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:_start];
-    _audio=[UISwitch new];_audio.on=YES;_audio.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:_audio];
+    _start.translatesAutoresizingMaskIntoConstraints=NO;[panel addSubview:_start];
+    _audio=[UISwitch new];_audio.on=YES;_audio.translatesAutoresizingMaskIntoConstraints=NO;[panel addSubview:_audio];
     _audioLabel=[UILabel new];_audioLabel.text=@"Game audio";_audioLabel.textColor=UIColor.whiteColor;
-    _audioLabel.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:_audioLabel];
-    _console=[UISwitch new];_console.on=YES;_console.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:_console];
-    _consoleLabel=[UILabel new];_consoleLabel.text=@"Developer console";_consoleLabel.textColor=UIColor.whiteColor;_consoleLabel.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:_consoleLabel];
-    _fps=[[UISegmentedControl alloc] initWithItems:@[@"30 FPS",@"60 FPS"]];_fps.selectedSegmentIndex=1;_fps.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:_fps];
+    _audioLabel.translatesAutoresizingMaskIntoConstraints=NO;[panel addSubview:_audioLabel];
+    _console=[UISwitch new];_console.on=YES;_console.translatesAutoresizingMaskIntoConstraints=NO;[panel addSubview:_console];
+    _consoleLabel=[UILabel new];_consoleLabel.text=@"Developer console";_consoleLabel.textColor=UIColor.whiteColor;_consoleLabel.translatesAutoresizingMaskIntoConstraints=NO;[panel addSubview:_consoleLabel];
+    _fps=[[UISegmentedControl alloc] initWithItems:@[@"30 FPS",@"60 FPS"]];_fps.selectedSegmentIndex=UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone?0:1;_fps.translatesAutoresizingMaskIntoConstraints=NO;[panel addSubview:_fps];
     _shareLog=[UIButton buttonWithType:UIButtonTypeSystem];[_shareLog setTitle:@"Share last log" forState:UIControlStateNormal];_shareLog.translatesAutoresizingMaskIntoConstraints=NO;
-    [_shareLog addTarget:self action:@selector(shareLog:) forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:_shareLog];
+    [_shareLog addTarget:self action:@selector(shareLog:) forControlEvents:UIControlEventTouchUpInside];[panel addSubview:_shareLog];
     [NSLayoutConstraint activateConstraints:@[
-        [_status.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [_status.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:-110],
-        [_status.widthAnchor constraintLessThanOrEqualToAnchor:self.view.widthAnchor multiplier:.85],
-        [_start.topAnchor constraintEqualToAnchor:_status.bottomAnchor constant:20],
-        [_start.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [_audio.topAnchor constraintEqualToAnchor:_start.bottomAnchor constant:20],
-        [_audio.leadingAnchor constraintEqualToAnchor:self.view.centerXAnchor constant:90],
+        [_status.centerXAnchor constraintEqualToAnchor:panel.centerXAnchor],
+        [_status.topAnchor constraintGreaterThanOrEqualToAnchor:panel.topAnchor constant:12],
+        [_status.widthAnchor constraintLessThanOrEqualToAnchor:panel.widthAnchor multiplier:.85],
+        [_start.topAnchor constraintEqualToAnchor:_status.bottomAnchor constant:12],
+        [_start.centerXAnchor constraintEqualToAnchor:panel.centerXAnchor],
+        [_audio.topAnchor constraintEqualToAnchor:_start.bottomAnchor constant:8],
+        [_audio.leadingAnchor constraintEqualToAnchor:panel.centerXAnchor constant:90],
         [_audioLabel.centerYAnchor constraintEqualToAnchor:_audio.centerYAnchor],
         [_audioLabel.trailingAnchor constraintEqualToAnchor:_audio.leadingAnchor constant:-12],
         [_console.topAnchor constraintEqualToAnchor:_audio.bottomAnchor constant:12],
@@ -266,10 +283,15 @@ static NSString *find_game_root(NSString *docs) {
         [_consoleLabel.centerYAnchor constraintEqualToAnchor:_console.centerYAnchor],
         [_consoleLabel.trailingAnchor constraintEqualToAnchor:_console.leadingAnchor constant:-12],
         [_fps.topAnchor constraintEqualToAnchor:_console.bottomAnchor constant:12],
-        [_fps.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [_fps.centerXAnchor constraintEqualToAnchor:panel.centerXAnchor],
         [_shareLog.topAnchor constraintEqualToAnchor:_fps.bottomAnchor constant:10],
-        [_shareLog.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor]
+        [_shareLog.centerXAnchor constraintEqualToAnchor:panel.centerXAnchor],
+        [_shareLog.bottomAnchor constraintLessThanOrEqualToAnchor:panel.bottomAnchor constant:-12]
     ]];
+    NSLayoutConstraint *center=[_status.centerYAnchor constraintEqualToAnchor:panel.centerYAnchor constant:-100];
+    center.priority=UILayoutPriorityDefaultLow;center.active=YES;
+    NSLayoutConstraint *fit=[panel.heightAnchor constraintEqualToAnchor:viewport.heightAnchor];
+    fit.priority=UILayoutPriorityDefaultHigh;fit.active=YES;
     [self refreshGameStatus];
 }
 - (void)shareLog:(UIButton*)sender {
@@ -295,7 +317,7 @@ static NSString *find_game_root(NSString *docs) {
     NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
     _gameRoot=find_game_root(docs);
     if(!_gameRoot){
-        _status.text=@"Copy your game folder into Files → On My iPad → Bloodlines → Game. Vampire and Unofficial_Patch should be beside each other.";
+        _status.text=@"Copy your game folder into Files → On My iPhone/iPad → Bloodlines → Game. Vampire and Unofficial_Patch should be beside each other.";
         return;
     }
     int up=bl_game_up_status(_gameRoot.fileSystemRepresentation);
@@ -355,15 +377,20 @@ static NSString *find_game_root(NSString *docs) {
     _controlBounds=bounds;_controls.frame=bounds;
     static const int positions[][2]={{0,1},{1,0},{1,1},{2,1},{0,0},{1,0},{2,0},
         {0,1},{1,1},{2,1},{0,2},{1,2},{2,2},{0,3}};
-    CGFloat size=48,gap=6,pad=22;
+    UIEdgeInsets insets=self.view.safeAreaInsets;
+    CGFloat usableH=MAX(1,bounds.size.height-insets.top-insets.bottom);
+    CGFloat pad=usableH<420?10:22,gap=usableH<420?4:6;
+    CGFloat size=MAX(32,MIN(48,(usableH-2*pad-44)/4-gap));
+    CGFloat leftEdge=insets.left+pad,rightEdge=bounds.size.width-insets.right-pad;
+    CGFloat topEdge=insets.top+pad,bottomEdge=bounds.size.height-insets.bottom-pad;
     NSUInteger i=0;
     for(UIView *b in _controls.subviews){
-        if(i==14){b.frame=CGRectMake(pad,pad,64,36);i++;continue;}
-        if(i==15){b.frame=CGRectMake(bounds.size.width-pad-64,pad,64,36);i++;continue;}
-        if(i==16){b.frame=CGRectMake(bounds.size.width-pad-114,pad,44,36);break;}
+        if(i==14){b.frame=CGRectMake(leftEdge,topEdge,64,36);i++;continue;}
+        if(i==15){b.frame=CGRectMake(rightEdge-64,topEdge,64,36);i++;continue;}
+        if(i==16){b.frame=CGRectMake(rightEdge-114,topEdge,44,36);break;}
         BOOL left=i<4;
-        CGFloat x=left?pad:bounds.size.width-pad-3*(size+gap);
-        CGFloat y=bounds.size.height-pad-(left?2:4)*(size+gap);
+        CGFloat x=left?leftEdge:rightEdge-3*(size+gap);
+        CGFloat y=bottomEdge-(left?2:4)*(size+gap);
         b.frame=CGRectMake(x+positions[i][0]*(size+gap),y+positions[i][1]*(size+gap),size,size);i++;
     }
 }
@@ -400,7 +427,7 @@ static NSString *find_game_root(NSString *docs) {
         fprintf(stderr,"[ios] cannot create Saves: %s\n",saveError.localizedDescription.UTF8String ?: "(unknown)");
         _status.text=@"Cannot create Saves. See vamplog.txt.";return;
     }
-    _started=YES;_status.hidden=YES;_start.hidden=YES;_audio.hidden=YES;_audioLabel.hidden=YES;_console.hidden=YES;_consoleLabel.hidden=YES;_fps.hidden=YES;_shareLog.hidden=YES;
+    _started=YES;_launcher.hidden=YES;_status.hidden=YES;_start.hidden=YES;_audio.hidden=YES;_audioLabel.hidden=YES;_console.hidden=YES;_consoleLabel.hidden=YES;_fps.hidden=YES;_shareLog.hidden=YES;
     _game=[BLGameView new];_game.multipleTouchEnabled=YES;
     CAMetalLayer *layer=(CAMetalLayer*)_game.layer;layer.opaque=YES;layer.framebufferOnly=NO;layer.allowsNextDrawableTimeout=YES;layer.maximumDrawableCount=2;
     [self.view addSubview:_game];
@@ -448,7 +475,7 @@ static NSString *find_game_root(NSString *docs) {
     fprintf(stderr,"[ios] safe startup; sound %s, intro movies skipped\n",_audio.on?"enabled":"disabled");
     void (^completion)(int)=^(int rc){
         [self->_game closeKeyboard];[self->_game resetInput];self->_game.hidden=YES;self->_controls.hidden=YES;
-        [self->_layoutTimer invalidate];self->_status.hidden=NO;self->_shareLog.hidden=NO;self->_status.text=[NSString stringWithFormat:@"Runtime finished (%d). Relaunch the app to restart.",rc];
+        [self->_layoutTimer invalidate];self->_launcher.hidden=NO;self->_status.hidden=NO;self->_shareLog.hidden=NO;self->_status.text=[NSString stringWithFormat:@"Runtime finished (%d). Relaunch the app to restart.",rc];
     };
     void *session=(__bridge_retained void*)@{@"root":root,@"completion":[completion copy]};
     pthread_attr_t attr;pthread_attr_init(&attr);pthread_attr_setstacksize(&attr,8u<<20);

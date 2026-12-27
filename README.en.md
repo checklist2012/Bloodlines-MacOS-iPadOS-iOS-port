@@ -11,7 +11,7 @@
   Native ARM64 port of Vampire: The Masquerade – Bloodlines for iPadOS.
 </p>
 
-**Minimum OS: iOS / iPadOS 26.0 (arm64).** The current package targets iPad; iPhone has not been separately validated.
+**Minimum OS: iOS / iPadOS 26.0 (arm64).** One universal IPA for iPhone and iPad. Physical iPhone testing is still pending.
 
 Native ARM64 / Metal runtime for your own legally obtained copy of the 2004 game. Based on [Bloodlines-MacOS-Metal](https://github.com/Alyx-ML/Bloodlines-MacOS-Metal). Static recompilation, no JIT or jailbreak required by the runtime. Tested in development on iPad A16; this release is a **candidate**, not a device-certified stable build.
 
@@ -60,7 +60,7 @@ For a new DLL version, translator change or first build, omit `REUSE_MODULES`.
 
 Import the locally built IPA in your already configured LiveContainer or use normal compatible device signing. Open Bloodlines once but do not press Start. The app creates its Documents/Game directory.
 
-With regular installation: Files → On My iPad → Bloodlines → Game.
+With regular installation: Files → On My iPhone/iPad → Bloodlines → Game.
 
 With LiveContainer: use the **data container belonging to Bloodlines**, rather than LiveContainer's own Documents/Game folder. In Files, locate LiveContainer's per-app data storage; its layout can vary by version. A typical nested layout is `LiveContainer/Data/Application/<Bloodlines container>/Documents/Game` (some versions expose the data folders under a different parent). Use the container created at first launch; never copy into another app's container or move existing saves. The launcher reports the relative game path it selected.
 
