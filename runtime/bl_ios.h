@@ -9,6 +9,8 @@ int bl_ios_active(void);
 int bl_ios_guest_running(void);
 uint32_t bl_ios_generation(void);
 void bl_ios_wait_until_active(void);
+void bl_ios_memory_warning(void);
+int bl_ios_take_memory_warning(void);
 void bl_ios_enqueue_text(uint8_t byte);
 void bl_ios_set_text_input(int enabled);
 int bl_ios_captured(void);

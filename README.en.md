@@ -8,18 +8,25 @@
 
 <p align="center">
   <strong>Bloodlines on iOS / iPadOS. Native, without JIT.</strong><br>
-  Native ARM64 port of Vampire: The Masquerade – Bloodlines for iPadOS.
+  Native ARM64 port of Vampire: The Masquerade – Bloodlines for iOS / iPadOS.
 </p>
 
 **Minimum OS: iOS / iPadOS 26.0 (arm64).** One universal IPA for iPhone and iPad. Physical iPhone testing is still pending.
 
 Native ARM64 / Metal runtime for your own legally obtained copy of the 2004 game. Based on [Bloodlines-MacOS-Metal](https://github.com/Alyx-ML/Bloodlines-MacOS-Metal). Static recompilation, no JIT or jailbreak required by the runtime. Tested in development on iPad A16; this release is a **candidate**, not a device-certified stable build.
 
-**The repository contains no game files or recompiled game code.** The full game app must be built privately on your Mac from supported original DLLs. Public release probe binaries contain only synthetic tests, not the game.
+**The repository contains no game files or recompiled game code.**
 
 ## Installation
 
-If you already have your own compatible full `.ipa` or `.app`, import/install it with your normal signing workflow, then copy your licensed game files into the Game folder as explained below. No separate DLL compilation is needed for an already linked compatible build. [Releases](https://github.com/checklist2012/Bloodlines-iPadOS-test/releases) currently provides source release candidates and, when CI succeeds, synthetic probe packages; these probes are not playable game builds. Build your own full app on a Mac first.
+Author-provided builds (when available): **Proton Drive** — <!-- Insert Proton Drive link here -->
+
+1. Download the universal iPhone / iPad `.ipa`.
+2. Install it through your usual signing workflow or import it into LiveContainer.
+3. Open Bloodlines once and copy your licensed game files into the Game folder.
+4. Tap Start.
+
+Full game packages are not published in GitHub Releases. Use only builds and files you are authorized to use.
 
 ## 1. Build on your Mac
 
@@ -88,7 +95,7 @@ Copy your game installation as-is; do not rename directories to lower case or cr
 ## 3. Play
 
 - Left side: floating movement joystick; right side: floating look joystick.
-- WASD toggles the optional movement buttons. Feed = F, Fire/Alt = mouse buttons, Inv = I.
+- The 1–4 row above the action panel sends the corresponding number keys. WASD toggles the optional movement buttons. Feed = F, Fire/Alt = mouse buttons, Inv = I.
 - Audio is enabled by default. Choose a 30 or 60 FPS cap before Start; 30 is a useful option for consistent frame times on A16.
 - Developer console is enabled by default (`-console`). Tap **~** to toggle it, then **Keys** to type using the iPad keyboard.
 - For character names, terminals or keypads, select the in-game text field first, then tap **Keys**.
@@ -97,6 +104,8 @@ Copy your game installation as-is; do not rename directories to lower case or cr
 ## 4. Crash reports and troubleshooting
 
 After a crash, reopen Bloodlines **without pressing Start** and tap **Share last log**. Or copy `vamplog.txt` from the app's Documents folder. The previous run is kept as `vamplog.previous.txt`. For an abrupt termination without a logged exception, also check Settings → Privacy & Security → Analytics & Improvements → Analytics Data for the matching app/LiveContainer crash or JetsamEvent. Remove personal identifiers before sharing if desired.
+
+To enable verbose heap/thread tracing, create `verbose-log.txt` in Documents before starting.
 
 Back up Documents/Saves before upgrading. No need to recopy the game for a runtime-only update when the data container is preserved.
 

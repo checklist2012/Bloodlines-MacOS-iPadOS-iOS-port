@@ -41,14 +41,16 @@ static struct entry *find(const void *p)
     return &table[h];
 }
 
-static void rebuild(size_t ncap, int sweep)
+static int rebuild(size_t ncap, unsigned long keep)
 {
     struct entry *old = table;
     size_t ocap = cap;
-    table = calloc(ncap, sizeof *table), cap = ncap, used = 0;
+    struct entry *fresh=calloc(ncap,sizeof *fresh);
+    if(!fresh)return 0;
+    table=fresh;cap=ncap;used=0;
     for (size_t i = 0; i < ocap; i++) {
         if (!old[i].obj) continue;
-        if (sweep && now_frame - old[i].last > KEEP_FRAMES) {
+        if (keep && now_frame - old[i].last > keep) {
             [set removeAllocation:(__bridge id<MTLAllocation>)old[i].obj];
             CFRelease(old[i].obj);
             dirty = 1;
@@ -57,6 +59,7 @@ static void rebuild(size_t ncap, int sweep)
         *find(old[i].obj) = old[i], used++;
     }
     free(old);
+    return 1;
 }
 
 static void touch(void *p)
@@ -69,7 +72,7 @@ static void touch(void *p)
 
 static __attribute__((noinline)) void add(id<MTLResource> r)
 {
-    if (2 * (used + 1) > cap) rebuild(cap * 2, 0);
+    if(2*(used+1)>cap&&!rebuild(cap*2,0)){fprintf(stderr,"[metal] cannot expand residency table\n");abort();}
     void *also = NULL;
     if ([(id)r respondsToSelector:@selector(parentTexture)]) {
         id<MTLTexture> t = (id<MTLTexture>)r;
@@ -106,7 +109,14 @@ void mtl4_before_commit(void)
 void mtl4_end_frame(unsigned long frame)
 {
     now_frame = frame;
-    if (frame % SWEEP_FRAMES == 0) rebuild(cap, 1);
+    if (frame % SWEEP_FRAMES == 0) (void)rebuild(cap,KEEP_FRAMES);
+}
+
+// Even under pressure, preserve recently bound resources. Three frames can
+// be in flight; this margin is deliberately larger than the ring.
+void mtl4_trim_idle(void)
+{
+    if(cap)(void)rebuild(cap,8);
 }
 
 // --- setup -------------------------------------------------------------------------
@@ -133,6 +143,7 @@ void mtl4_setup(id<MTLDevice> device, id<MTL4CommandQueue> queue, mtl4_upload_fn
     [queue addResidencySet:set];
     cap = 4096;
     table = calloc(cap, sizeof *table);
+    if(!table){fprintf(stderr,"[metal] cannot allocate residency table\n");abort();}
 }
 
 id<MTLFence> mtl4_fence(void) { return fence; }

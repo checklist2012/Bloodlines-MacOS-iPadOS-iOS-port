@@ -18,6 +18,7 @@ void mtl4_untracked(id<MTLTexture> t);
 void mtl4_before_commit(void);
 // After each frame: drops what has not been used for a while.
 void mtl4_end_frame(unsigned long frame);
+void mtl4_trim_idle(void);
 
 __attribute__((objc_direct_members))
 @interface BLRender : NSObject

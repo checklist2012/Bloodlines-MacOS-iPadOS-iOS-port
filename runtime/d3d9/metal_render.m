@@ -547,12 +547,22 @@ int bl_upscaler_set(int which, int value)
 // --- per-frame upload buffers ------------------------------------------------------
 
 #define FRAMES_IN_FLIGHT 3
+#if TARGET_OS_IOS
+#define CHUNK (8u << 20)
+#else
 #define CHUNK (32u << 20)
-static dispatch_semaphore_t in_flight;
+#endif
+// A callback for another slot must never permit resetting this slot's
+// command allocator or overwriting its still-live vertex/upload buffers.
+static dispatch_semaphore_t slot_ready[FRAMES_IN_FLIGHT];
 static NSMutableArray<id<MTLBuffer>> *chunks[FRAMES_IN_FLIGHT];
 static id<MTL4CommandAllocator> allocators[FRAMES_IN_FLIGHT];  // command_buffer
 static int frame_slot;
 static NSUInteger chunk_index, chunk_used;
+#if TARGET_OS_IOS
+static unsigned long chunk_last_used[FRAMES_IN_FLIGHT];
+static unsigned trim_upload_slots;
+#endif
 
 // Copies n bytes into this frame's upload space (aligned); returns buffer and offset.
 static id<MTLBuffer> upload(const void *data, NSUInteger n, NSUInteger *offset)
@@ -562,8 +572,13 @@ static id<MTLBuffer> upload(const void *data, NSUInteger n, NSUInteger *offset)
     if (chunk_index >= list.count || chunk_used + n > list[chunk_index].length) {
         if (chunk_index < list.count && chunk_used) chunk_index++;
         while (chunk_index < list.count && list[chunk_index].length < n) chunk_index++;
-        if (chunk_index >= list.count)
-            [list addObject:[mtl newBufferWithLength:n > CHUNK ? n : CHUNK options:MTLResourceStorageModeShared]];
+        if (chunk_index >= list.count) {
+            NSUInteger bytes=MAX(n,(NSUInteger)CHUNK);
+            id<MTLBuffer> fresh=[mtl newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+            if(!fresh&&n<bytes)fresh=[mtl newBufferWithLength:MAX(n,(NSUInteger)256) options:MTLResourceStorageModeShared];
+            if(!fresh)bl_fatal("Metal upload buffer allocation failed (%lu bytes)",(unsigned long)n);
+            [list addObject:fresh];
+        }
         chunk_used = 0;
     }
     id<MTLBuffer> b = list[chunk_index];
@@ -689,32 +704,57 @@ static void convert_row(uint32_t f, const uint8_t *src, uint8_t *dst, uint32_t w
 
 static id<MTLTexture> target_texture(struct obj *o);
 
+// The renderer runs on the game thread. Reuse bounded decode workspace
+// instead of malloc/free on each mip level; oversized images remain temporary.
+#define TEXTURE_SCRATCH_MAX (8u<<20)
+static uint8_t *texture_scratch;
+static size_t texture_scratch_cap;
+static __attribute__((unused)) void texture_scratch_trim(void)
+{
+    free(texture_scratch);texture_scratch=NULL;texture_scratch_cap=0;
+}
+static uint8_t *texture_scratch_get(size_t n)
+{
+    if(n>TEXTURE_SCRATCH_MAX){uint8_t *p=malloc(n);if(!p)bl_fatal("texture decode allocation failed");return p;}
+    if(n>texture_scratch_cap){
+        uint8_t *p=realloc(texture_scratch,n);
+        if(!p)bl_fatal("texture decode workspace allocation failed");
+        texture_scratch=p;texture_scratch_cap=n;
+    }
+    return texture_scratch;
+}
+static void texture_scratch_done(uint8_t *p){if(p!=texture_scratch)free(p);}
+
 // Uploads one level (2D surface or volume) from guest memory.
 static void upload_level(id<MTLTexture> t, struct texfmt tf, struct obj *s, NSUInteger slice, NSUInteger level)
 {
     const uint8_t *src = bl_g2h(s->mem);
     MTLRegion r = MTLRegionMake3D(0, 0, 0, s->width, s->height, t.textureType == MTLTextureType3D ? s->depth : 1);
     if (tf.convert) {
+        if(!s->width||s->width>UINT32_MAX/4||!s->height||!s->depth)bl_fatal("invalid texture conversion dimensions");
         uint32_t row = s->width * 4;
-        uint8_t *tmp = malloc((size_t)row * s->height * s->depth);
+        if((size_t)row>SIZE_MAX/s->height||(size_t)row*s->height>SIZE_MAX/s->depth)
+            bl_fatal("texture conversion size overflow");
+        uint8_t *tmp=texture_scratch_get((size_t)row*s->height*s->depth);
         for (uint32_t z = 0; z < s->depth; z++)
             for (uint32_t y = 0; y < s->height; y++)
-                convert_row((uint32_t)tf.convert, src + z * s->slice + y * s->pitch, tmp + (z * s->height + y) * row,
+                convert_row((uint32_t)tf.convert, src + (size_t)z * s->slice + (size_t)y * s->pitch, tmp + ((size_t)z * s->height + y) * row,
                             s->width);
-        [t replaceRegion:r mipmapLevel:level slice:slice withBytes:tmp bytesPerRow:row bytesPerImage:row * s->height];
-        free(tmp);
+        [t replaceRegion:r mipmapLevel:level slice:slice withBytes:tmp bytesPerRow:row bytesPerImage:(NSUInteger)row * s->height];
+        texture_scratch_done(tmp);
     } else if (tf.block && t.pixelFormat == MTLPixelFormatBGRA8Unorm) {
+        if(!s->width||s->width>UINT32_MAX/4||!s->height)bl_fatal("invalid DXT texture dimensions");
         uint32_t row = s->width * 4;
+        if((size_t)row>SIZE_MAX/s->height)bl_fatal("DXT image size overflow");
         size_t image = (size_t)row * s->height;
         uint32_t depth = t.textureType == MTLTextureType3D ? s->depth : 1;
         if (!image || !depth || image > SIZE_MAX / depth) bl_fatal("invalid DXT texture dimensions");
-        uint8_t *tmp = malloc(image * depth);
-        if (!tmp) bl_fatal("out of memory decoding DXT");
+        uint8_t *tmp = texture_scratch_get(image*depth);
         unsigned kind = tf.pf == MTLPixelFormatBC1_RGBA ? 1 : tf.pf == MTLPixelFormatBC2_RGBA ? 3 : 5;
         for (uint32_t z = 0; z < depth; z++)
             bl_dxt_decode(src + (size_t)z * s->slice, s->pitch, tmp + (size_t)z * image, s->width, s->height, kind);
         [t replaceRegion:r mipmapLevel:level slice:slice withBytes:tmp bytesPerRow:row bytesPerImage:image];
-        free(tmp);
+        texture_scratch_done(tmp);
     } else if (tf.block) {
         // Levels smaller than a block still upload a whole block.
         [t replaceRegion:r mipmapLevel:level slice:slice withBytes:src bytesPerRow:s->pitch bytesPerImage:s->slice];
@@ -930,6 +970,13 @@ static void pbr_prefetch(uint32_t w, uint32_t h, uint32_t format, const uint8_t 
 static struct spare { void *t; unsigned long frame; } spare[SPARE_MAX];
 static int nspare;
 
+static void spare_trim(unsigned long age)
+{
+    for(int i=0;i<nspare;){
+        if(!age||frames-spare[i].frame>age){CFRelease(spare[i].t);spare[i]=spare[--nspare];}
+        else i++;
+    }
+}
 static id<MTLTexture> spare_take(MTLTextureDescriptor *d)
 {
     for (int i = 0; i < nspare; i++) {
@@ -944,7 +991,9 @@ static id<MTLTexture> spare_take(MTLTextureDescriptor *d)
         spare[i] = spare[--nspare];
         return (__bridge_transfer id<MTLTexture>)p;
     }
-    return [mtl newTextureWithDescriptor:d];
+    id<MTLTexture> result=[mtl newTextureWithDescriptor:d];
+    if(!result){spare_trim(0);mtl4_trim_idle();result=[mtl newTextureWithDescriptor:d];}
+    return result;
 }
 
 // Takes over the reference `t`; the oldest spare goes when there are too many.
@@ -988,6 +1037,7 @@ static id<MTLTexture> texture_of(struct obj *tex)
         d.storageMode = rt ? MTLStorageModePrivate : MTLStorageModeShared;
         if (!rt) d.swizzle = tf.swz;
         t = [mtl newTextureWithDescriptor:d];
+        if(!t){spare_trim(0);mtl4_trim_idle();t=[mtl newTextureWithDescriptor:d];}
         if (!t) bl_fatal("cannot create a %ux%u texture of format %u", tex->width, tex->height, tex->format);
         tex->gpu = (__bridge_retained void *)t;
         tex->dirty = !rt;
@@ -1011,6 +1061,11 @@ static id<MTLTexture> texture_of(struct obj *tex)
             tex->gpu = (__bridge_retained void *)n;
             t = n;
             for (uint32_t i = 0; i < tex->nsubs; i++) tex->subs[i]->dirty = 1;
+        }else{
+            // Never overwrite a texture still referenced by an encoded draw.
+            // Keep the last good contents and retry the dirty upload next draw.
+            LOG_ONCE("[metal] texture replacement deferred after allocation failure\n");
+            return tex->hires?(__bridge id<MTLTexture>)tex->hires:t;
         }
     }
     if (tex->dirty && !rt) {
@@ -1891,12 +1946,15 @@ static void ensure_device(void)
     queue = [mtl newMTL4CommandQueue];
     cmd = [mtl newCommandBuffer];
     if (!queue || !cmd) bl_fatal("Metal 4 command queue/buffer allocation failed");
-    in_flight = dispatch_semaphore_create(FRAMES_IN_FLIGHT);
-    for (int i = 0; i < FRAMES_IN_FLIGHT; i++) chunks[i] = [NSMutableArray new], allocators[i] = [mtl newCommandAllocator];
+    for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
+        slot_ready[i]=dispatch_semaphore_create(1);
+        chunks[i]=[NSMutableArray new];allocators[i]=[mtl newCommandAllocator];
+        if(!allocators[i])bl_fatal("Metal command allocator allocation failed (slot %d)",i);
+    }
     if (getenv("BL_LOADER_TRACE")) fprintf(stderr, "[metal] creating argument tables and residency set\n");
     mtl4_setup(mtl, queue, upload);
     if (getenv("BL_LOADER_TRACE")) fprintf(stderr, "[metal] Metal 4 setup complete\n");
-    dispatch_semaphore_wait(in_flight, DISPATCH_TIME_FOREVER);
+    dispatch_semaphore_wait(slot_ready[0], DISPATCH_TIME_FOREVER);
     pipelines = [NSMutableDictionary new];
     depth_states = [NSMutableDictionary new];
     samplers = [NSMutableDictionary new];
@@ -11576,6 +11634,7 @@ void d3d_render_read_back(struct obj *rt)
 #endif
 struct shown_job { int slot, n, paced; uint32_t generation; double interval, hold; };
 static id<MTLTexture> shown_tex[SHOWN_SLOTS][2];
+static int shown_images;
 static id<MTL4CommandAllocator> shown_alloc[SHOWN_SLOTS][2];
 static _Atomic int shown_busy[SHOWN_SLOTS];  // the slot's job and its copies not yet done
 static dispatch_semaphore_t shown_free;       // slots neither being shown nor waiting to be
@@ -11726,8 +11785,15 @@ static id<MTLTexture> __strong *shown_start(NSUInteger w, NSUInteger h)
     }
 #endif
     if (!shown_queue) shown_setup();
+    static uint64_t retry_after;
+    if(hitch_now()<retry_after)return NULL;
     id<MTLTexture> t = shown_tex[0][0];
-    if (!t || t.width != w || t.height != h || layer_hdr != env_hdr) {
+#if TARGET_OS_IOS
+    int image_count=env_framegen?2:1;
+#else
+    int image_count=2;
+#endif
+    if (!t || t.width != w || t.height != h || layer_hdr != env_hdr || shown_images!=image_count) {
         int acquired=0;
         while(acquired<SHOWN_SLOTS && shown_acquire())acquired++;
         if(acquired<SHOWN_SLOTS){
@@ -11740,15 +11806,28 @@ static id<MTLTexture> __strong *shown_start(NSUInteger w, NSUInteger h)
                                                                                      width:w height:h mipmapped:NO];
         td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
         td.storageMode = MTLStorageModePrivate;
-        for (int s = 0; s < SHOWN_SLOTS; s++)
-            for (int i = 0; i < 2; i++) {
+        for(int s=0;s<SHOWN_SLOTS;s++)for(int i=0;i<2;i++)shown_tex[s][i]=nil;
+        [shown_set commit];
+        BOOL ok=YES;
+        for (int s = 0; ok && s < SHOWN_SLOTS; s++)
+            for (int i = 0; i < image_count; i++) {
                 shown_tex[s][i] = [mtl newTextureWithDescriptor:td];
-                if (!shown_tex[s][i]) bl_fatal("Metal presentation texture allocation failed");
+                if (!shown_tex[s][i]){ok=NO;break;}
                 shown_tex[s][i].label = @"Shown";
                 [shown_set addAllocation:shown_tex[s][i]];
             }
+        if(!ok){
+            [shown_set removeAllAllocations];
+            for(int s=0;s<SHOWN_SLOTS;s++)for(int i=0;i<2;i++)shown_tex[s][i]=nil;
+            shown_images=0;
+            retry_after=hitch_now()+500000000ull;
+            spare_trim(0);
+            mtl4_trim_idle();
+            fprintf(stderr,"[metal] presentation allocation failed; retrying in 0.5s\n");
+        }else shown_images=image_count;
         [shown_set commit];
         for (int s = 0; s < SHOWN_SLOTS; s++) dispatch_semaphore_signal(shown_free);
+        if(!ok)return NULL;
     }
     uint64_t t0 = hitch_now();
     if(!shown_acquire())return NULL;
@@ -11793,7 +11872,7 @@ static void shown_hand_over(void)
 
 static void next_frame(void)
 {
-    __block dispatch_semaphore_t sem = in_flight;
+    dispatch_semaphore_t sem = slot_ready[frame_slot];
     static int gpu_stats = -1;
     if (gpu_stats < 0) gpu_stats = getenv("BL_GPU_STATS") != NULL;
     int stats = gpu_stats;
@@ -11803,16 +11882,20 @@ static void next_frame(void)
     MTL4CommitOptions *options = [MTL4CommitOptions new];
     [options addFeedbackHandler:^(id<MTL4CommitFeedback> b) {
       // Failed frames, counted: one a run hid that every frame after it failed too.
-      static int failed;
-      if (b.error && failed++ == 0)
-          fprintf(stderr, "[metal] frame %lu failed on the GPU: %s\n", frame, b.error.localizedDescription.UTF8String);
-      if (frame % 100 == 0 && failed) fprintf(stderr, "[metal] %d frames failed on the GPU (to frame %lu)\n", failed, frame), failed = 0;
+      static _Atomic unsigned failed;
+      if(b.error&&atomic_fetch_add(&failed,1)==0)
+          fprintf(stderr,"[metal] frame %lu failed on the GPU: %s\n",frame,b.error.localizedDescription.UTF8String);
+      if(frame%100==0){unsigned count=atomic_exchange(&failed,0);
+          if(count)fprintf(stderr,"[metal] %u frames failed on the GPU (to frame %lu)\n",count,frame);}
       if (pstats) pass_stats_done(slot, frame);
       if (stats) {  // BL_GPU_STATS=1: mean GPU time per frame, every 100 frames
+          static pthread_mutex_t stat_lock=PTHREAD_MUTEX_INITIALIZER;
           static double sum;
           static int n;
+          pthread_mutex_lock(&stat_lock);
           sum += b.GPUEndTime - b.GPUStartTime;
           if (++n == 100) fprintf(stderr, "[gpu] %.2f ms a frame (to frame %lu)\n", sum * 10, frame), sum = 0, n = 0;
+          pthread_mutex_unlock(&stat_lock);
       }
       if(display_slot>=0){
           pthread_mutex_lock(&shown_lock);
@@ -11826,15 +11909,40 @@ static void next_frame(void)
     if (shown_pending.n) shown_hand_over();  // the pictures present drew, to the present thread
     uint64_t t0 = hitch_now();
 #if TARGET_OS_IOS
-    while(dispatch_semaphore_wait(in_flight,dispatch_time(DISPATCH_TIME_NOW,2000000000ull)))
-        fprintf(stderr,"[metal] waiting for GPU feedback, scene active=%d generation=%u\n",bl_ios_active(),bl_ios_generation());
+    if(chunk_index+1<chunks[frame_slot].count){
+        if(!chunk_last_used[frame_slot])chunk_last_used[frame_slot]=frames;
+    }else chunk_last_used[frame_slot]=0;
+#endif
+    frame_slot = (frame_slot + 1) % FRAMES_IN_FLIGHT;
+#if TARGET_OS_IOS
+    while(dispatch_semaphore_wait(slot_ready[frame_slot],dispatch_time(DISPATCH_TIME_NOW,2000000000ull)))
+        fprintf(stderr,"[metal] waiting for GPU feedback, slot=%d scene active=%d generation=%u\n",frame_slot,bl_ios_active(),bl_ios_generation());
 #else
-    dispatch_semaphore_wait(in_flight, DISPATCH_TIME_FOREVER);
+    dispatch_semaphore_wait(slot_ready[frame_slot], DISPATCH_TIME_FOREVER);
 #endif
     hitch_wait_ns += hitch_now() - t0;
-    frame_slot = (frame_slot + 1) % FRAMES_IN_FLIGHT;
     [allocators[frame_slot] reset];
     mtl4_end_frame(frames);
+#if TARGET_OS_IOS
+    // Release only caches belonging to an allocator whose own feedback arrived.
+    if(bl_ios_take_memory_warning()){
+        trim_upload_slots=(1u<<FRAMES_IN_FLIGHT)-1;
+        spare_trim(0);
+        texture_scratch_trim();
+        mtl4_trim_idle();
+        fprintf(stderr,"[metal] memory pressure: trimming idle texture/upload caches\n");
+    }
+    if(trim_upload_slots&(1u<<frame_slot)){
+        [chunks[frame_slot] removeAllObjects];
+        trim_upload_slots&=~(1u<<frame_slot);
+        chunk_last_used[frame_slot]=0;
+    }else if(chunk_last_used[frame_slot]&&frames-chunk_last_used[frame_slot]>180&&chunks[frame_slot].count>1){
+        // Drop one spare chunk after a sustained idle interval; avoid thrashing
+        // during loading screens. Actual GPU use of this slot has completed.
+        [chunks[frame_slot] removeLastObject];
+        chunk_last_used[frame_slot]=frames;
+    }
+#endif
     chunk_index = chunk_used = 0;
     pass_count[frame_slot] = 0;
 #if TARGET_OS_IOS
@@ -12214,10 +12322,7 @@ void d3d_render_present(struct d3d_state *s)
     if (env_rebake) bl_rebake_get(1, 1);  // a new map's bake starts while its loading screen is up
     frames++;
 #if TARGET_OS_IOS
-    if(frames%32==0)for(int i=0;i<nspare;){
-        if(frames-spare[i].frame>120){CFRelease(spare[i].t);spare[i]=spare[--nspare];}
-        else i++;
-    }
+    if(frames%32==0)spare_trim(120);
 #endif
     bl_cocoa_script_input(frames, game_window);
     struct obj *bb = s->back_buffer;

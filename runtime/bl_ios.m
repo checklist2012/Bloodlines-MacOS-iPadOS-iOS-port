@@ -9,6 +9,7 @@
 #include "bl_input.h"
 #include "bl_platform_keys.h"
 #include "bl_text_key.h"
+#include "bl_ios_event_queue.h"
 
 uint32_t bl_u32_PostMessageA_c(uint32_t h, uint32_t msg, uint32_t wp, uint32_t lp);
 void bl_window_set_cursor(uint32_t h, int32_t x, int32_t y);
@@ -30,21 +31,15 @@ static _Atomic int ready;
 static uint64_t last_pump_ns;
 static _Atomic int look_x,look_y;
 static double look_rem_x,look_rem_y;
-enum { KEY, BUTTON, MOTION, POSITION, FOCUS, TEXT, RESET };
-struct event { int type,a,b; };
-#define CAP 512
-static struct event pending[CAP];
-static unsigned head,tail;
-static int overflow;
+static struct bl_ios_event_queue input_queue;
 static pthread_mutex_t qlock=PTHREAD_MUTEX_INITIALIZER;
+static _Atomic int memory_warning;
+void bl_ios_memory_warning(void){atomic_store(&memory_warning,1);}
+int bl_ios_take_memory_warning(void){return atomic_exchange(&memory_warning,0);}
 
 static void enqueue(int type,int a,int b) {
     pthread_mutex_lock(&qlock);
-    if(type==POSITION&&head!=tail&&pending[(head-1)%CAP].type==POSITION){
-        pending[(head-1)%CAP]=(struct event){type,a,b};pthread_mutex_unlock(&qlock);return;
-    }
-    if (head-tail == CAP) { tail=head; overflow=1; }
-    pending[head++ % CAP]=(struct event){type,a,b};
+    if(active)bl_ios_queue_push(&input_queue,type,a,b);
     pthread_mutex_unlock(&qlock);
 }
 void bl_ios_attach_layer(CAMetalLayer *layer, uint32_t hz) {
@@ -53,14 +48,13 @@ void bl_ios_attach_layer(CAMetalLayer *layer, uint32_t hz) {
 void bl_ios_set_active(int value) {
     pthread_mutex_lock(&lifecycle_lock);
     if(active==!!value){pthread_mutex_unlock(&lifecycle_lock);return;}
+    pthread_mutex_lock(&qlock);
     active=!!value;generation++;guest_running=0;
     bl_ios_set_look(0,0);
     if(!value){captured=0;text_input=0;}
     // Do not replay old taps or motion after a suspension. The focus event
     // releases all held states on the guest thread, including a fast resume.
-    pthread_mutex_lock(&qlock);
-    tail=head;overflow=1;
-    pending[head++ % CAP]=(struct event){FOCUS,value,0};
+    bl_ios_queue_focus(&input_queue,value);
     pthread_mutex_unlock(&qlock);
     pthread_cond_broadcast(&lifecycle_cond);
     pthread_mutex_unlock(&lifecycle_lock);
@@ -101,6 +95,7 @@ void bl_cocoa_set_display_mode(int mode) { (void)mode; } // iPad is managed by U
 void bl_cocoa_set_fullscreen(int on) { (void)on; }
 
 static const struct { uint8_t mac,dik,vk; } keys[]={
+    {kVK_ANSI_1,0x02,'1'},{kVK_ANSI_2,0x03,'2'},{kVK_ANSI_3,0x04,'3'},{kVK_ANSI_4,0x05,'4'},
     {kVK_ANSI_A,0x1e,'A'},{kVK_ANSI_S,0x1f,'S'},{kVK_ANSI_D,0x20,'D'},
     {kVK_ANSI_F,0x21,'F'},{kVK_ANSI_Z,0x2c,'Z'},{kVK_ANSI_C,0x2e,'C'},
     {kVK_ANSI_W,0x11,'W'},{kVK_ANSI_E,0x12,'E'},{kVK_ANSI_R,0x13,'R'},
@@ -117,7 +112,7 @@ void bl_cocoa_key(uint16_t mac,int down) {
         bl_input_key(dik,down); bl_input_vk(vk,down);
         uint32_t lp=1|((dik&127)<<16)|((dik&128)?1u<<24:0)|(down?0:3u<<30);
         bl_u32_PostMessageA_c(hwnd,down?0x100:0x101,vk,lp);
-        if(down && (vk==13 || vk==9 || vk==32 || vk==0xc0 || (vk>='A'&&vk<='Z')))
+        if(down && (vk==13 || vk==9 || vk==32 || vk==0xc0 || (vk>='0'&&vk<='9') || (vk>='A'&&vk<='Z')))
             bl_u32_PostMessageA_c(hwnd,0x102,vk==0xc0?96:vk>='A'&&vk<='Z'?vk+32:vk,lp);
         return;
     }
@@ -176,26 +171,25 @@ int bl_cocoa_pump(void) {
     @autoreleasepool {
         captured=active&&!text_input&&(bl_input_mouse_exclusive()||bl_window_cursor_hidden());
         if(!captured)bl_ios_set_look(0,0);
-        struct event batch[CAP]; unsigned n=0; int lost;
+        struct event batch[BL_IOS_QUEUE_CAP+1]; unsigned n; int lost;
         pthread_mutex_lock(&qlock);
-        lost=overflow; overflow=0;
-        unsigned typed=0;
-        while(tail!=head){
-            struct event e=pending[tail%CAP];
-            if(e.type==TEXT&&typed>=32)break;
-            typed+=e.type==TEXT;batch[n++]=e;tail++;
-        }
+        uint32_t batch_generation=generation;
+        n=bl_ios_queue_drain(&input_queue,batch,&lost);
         pthread_mutex_unlock(&qlock);
+        if(batch_generation!=generation)return 0;
         if(lost){bl_input_release_focus();release_all();}
         bl_input_tick((uint32_t)(now/1000000));
         for(unsigned i=0;i<n;i++) {
+            if(batch_generation!=generation)break;
             struct event e=batch[i];
             if(e.type==FOCUS) {
                 release_all();
                 bl_u32_PostMessageA_c(hwnd,0x1c,e.a,0);
                 bl_u32_PostMessageA_c(hwnd,0x06,e.a?1:0,0);
                 bl_u32_PostMessageA_c(hwnd,e.a?0x07:0x08,0,0);
-                guest_running=e.a&&active;
+                pthread_mutex_lock(&lifecycle_lock);
+                if(batch_generation==generation)guest_running=e.a&&active;
+                pthread_mutex_unlock(&lifecycle_lock);
             } else if(active) {
                 switch(e.type) {
                     case RESET: bl_input_release_focus();release_all();break;

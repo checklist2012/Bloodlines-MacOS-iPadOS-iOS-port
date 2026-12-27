@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [ipad-port]
-    tags: ["v1.0.0-rc.*"]
+    tags: ["v1.0.*-rc.*"]
 concurrency:
   group: ipad-probe-${{ github.ref }}
   cancel-in-progress: true
@@ -51,6 +51,10 @@ jobs:
         run: |
           clang -Wall -Wextra -Werror -I runtime tests/ios_defaults.c -o "$RUNNER_TEMP/ios-defaults"
           "$RUNNER_TEMP/ios-defaults"
+      - name: Test mobile input queue and focus recovery
+        run: |
+          clang -Wall -Wextra -Werror -I runtime tests/ios_event_queue.c -o "$RUNNER_TEMP/ios-event-queue"
+          "$RUNNER_TEMP/ios-event-queue"
       - name: Test DXT texture fallback
         run: |
           clang -Wall -Wextra -Werror -I runtime/d3d9 tests/dxt_decode.c -o "$RUNNER_TEMP/dxt-decode"
@@ -77,7 +81,7 @@ jobs:
 
   release-probe:
     needs: probe
-    if: startsWith(github.ref, 'refs/tags/v1.0.0-rc.')
+    if: startsWith(github.ref, 'refs/tags/v1.0.')
     runs-on: ubuntu-latest
     permissions:
       contents: write

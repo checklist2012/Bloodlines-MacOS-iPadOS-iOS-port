@@ -380,14 +380,15 @@ static NSString *find_game_root(NSString *docs) {
     UIEdgeInsets insets=self.view.safeAreaInsets;
     CGFloat usableH=MAX(1,bounds.size.height-insets.top-insets.bottom);
     CGFloat pad=usableH<420?10:22,gap=usableH<420?4:6;
-    CGFloat size=MAX(32,MIN(48,(usableH-2*pad-44)/4-gap));
+    CGFloat size=MAX(32,MIN(48,(usableH-2*pad-44)/5-gap));
     CGFloat leftEdge=insets.left+pad,rightEdge=bounds.size.width-insets.right-pad;
     CGFloat topEdge=insets.top+pad,bottomEdge=bounds.size.height-insets.bottom-pad;
     NSUInteger i=0;
     for(UIView *b in _controls.subviews){
         if(i==14){b.frame=CGRectMake(leftEdge,topEdge,64,36);i++;continue;}
         if(i==15){b.frame=CGRectMake(rightEdge-64,topEdge,64,36);i++;continue;}
-        if(i==16){b.frame=CGRectMake(rightEdge-114,topEdge,44,36);break;}
+        if(i==16){b.frame=CGRectMake(rightEdge-114,topEdge,44,36);i++;continue;}
+        if(i>=17){b.frame=CGRectMake(rightEdge-(21-i)*(size+gap),bottomEdge-5*(size+gap),size,size);i++;continue;}
         BOOL left=i<4;
         CGFloat x=left?leftEdge:rightEdge-3*(size+gap);
         CGFloat y=bottomEdge-(left?2:4)*(size+gap);
@@ -397,7 +398,7 @@ static NSString *find_game_root(NSString *docs) {
 - (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews];[self relayout]; }
 - (void)didReceiveMemoryWarning {
     [super didReceiveMemoryWarning];
-    if(_started)log_memory("MEMORY WARNING");
+    if(_started){bl_ios_memory_warning();log_memory("MEMORY WARNING");}
 }
 - (void)start {
     if(_started)return;
@@ -409,7 +410,7 @@ static NSString *find_game_root(NSString *docs) {
         _status.text=[NSString stringWithFormat:@"Cannot open vamplog.txt: %s",strerror(errno)];return;
     }
     NSSetUncaughtExceptionHandler(log_uncaught_exception);
-    fprintf(stderr,"[ios] Bloodlines diagnostics v6 | %s | iPadOS %s | physical memory %llu MiB\n",
+    fprintf(stderr,"[ios] Bloodlines diagnostics v9 | %s | iPadOS %s | physical memory %llu MiB\n",
             NSDate.date.description.UTF8String,UIDevice.currentDevice.systemVersion.UTF8String,
             (unsigned long long)(NSProcessInfo.processInfo.physicalMemory>>20));
     log_memory("Start pressed");
@@ -451,6 +452,11 @@ static NSString *find_game_root(NSString *docs) {
     [keyboard addTarget:self action:@selector(keyboardToggle:) forControlEvents:UIControlEventTouchUpInside];
     [_controls addSubview:keyboard];
     UIButton *tilde=[self control:@"~" tag:kVK_ANSI_Grave];tilde.accessibilityLabel=@"Toggle developer console";[_controls addSubview:tilde];
+    const NSInteger numericKeys[]={kVK_ANSI_1,kVK_ANSI_2,kVK_ANSI_3,kVK_ANSI_4};
+    for(NSUInteger i=0;i<4;i++){
+        UIButton *key=[self control:[NSString stringWithFormat:@"%lu",(unsigned long)i+1] tag:numericKeys[i]];
+        [_controls addSubview:key];
+    }
     fprintf(stderr,"[ios] attaching UIKit Metal layer\n");
     bl_ios_attach_layer(layer,(uint32_t)self.view.window.screen.maximumFramesPerSecond);
     [self relayout];
@@ -467,7 +473,11 @@ static NSString *find_game_root(NSString *docs) {
     setenv("BL_SKIP_INTRO","1",1);
     setenv("BL_SHADER_EARLY","0",1);setenv("BL_PREFETCH","0",1);
     setenv("BL_PACING","0",1);setenv("BL_ANISO","1",1);
-    setenv("BL_HEAP_TRACE","1",1);setenv("BL_THREAD_TRACE","1",1);setenv("BL_LOADER_TRACE","1",1);
+    NSString *traceFile=[docs stringByAppendingPathComponent:@"verbose-log.txt"];
+    BOOL verbose=[[NSFileManager defaultManager] fileExistsAtPath:traceFile];
+    if(verbose){setenv("BL_HEAP_TRACE","1",1);setenv("BL_THREAD_TRACE","1",1);}
+    else {unsetenv("BL_HEAP_TRACE");unsetenv("BL_THREAD_TRACE");}
+    setenv("BL_LOADER_TRACE","1",1);
     setenv("BL_LONG_WAIT_TRACE","1",1);setenv("BL_TAA","0",1);
     setenv("BL_IOS_CONSOLE",_console.on?"1":"0",1);setenv("BL_FPS_MAX",_fps.selectedSegmentIndex==0?"30":"60",1);setenv("BL_UPSCALER","none",1);setenv("BL_UPSCALER_QUALITY","native",1);
     const char *off[]={"BL_BSP_ENHANCEMENTS","BL_LIGHTMAP_SMOOTH","BL_CHARLIGHT","BL_FRAMEGEN","BL_HDR","BL_DEEP_COLOR","BL_AO","BL_SSR","BL_GI","BL_SSIL","BL_SSS","BL_FOG","BL_SHADOWS","BL_UPSCALE","BL_REMODEL","BL_ROUND","BL_SKIN_DETAIL","BL_REBAKE","BL_FULL_TEXTURES","BL_DOF","BL_MBLUR","BL_WET","BL_MIST","BL_GLARE","BL_EXPOSURE","BL_BLOOM","BL_SHARPEN","BL_COMPASS","BL_PBR","BL_DETAIL","BL_CLOTH_DETAIL","BL_RAW_MOUSE","BL_PROP_SHADOWS","BL_CONTACT","BL_PCSS","BL_HAIR_MESH"};
