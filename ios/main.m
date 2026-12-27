@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <os/proc.h>
+#include <mach/mach.h>
 #include "bl_file_log.h"
 #include "bl_ios.h"
 #include "bl_game_root.h"
@@ -20,8 +21,12 @@ static void log_uncaught_exception(NSException *exception) {
 }
 
 static void log_memory(const char *stage) {
-    fprintf(stderr,"[ios] %s: process memory available %zu MiB\n",stage,
-            os_proc_available_memory() >> 20);
+    task_vm_info_data_t vm={0};
+    mach_msg_type_number_t count=TASK_VM_INFO_COUNT;
+    if(task_info(mach_task_self(),TASK_VM_INFO,(task_info_t)&vm,&count)==KERN_SUCCESS)
+        fprintf(stderr,"[ios] %s: footprint %llu MiB; available %zu MiB\n",stage,
+                (unsigned long long)(vm.phys_footprint>>20),os_proc_available_memory()>>20);
+    else fprintf(stderr,"[ios] %s: process memory available %zu MiB\n",stage,os_proc_available_memory()>>20);
 }
 
 static void *game_worker(void *arg) {
@@ -215,7 +220,10 @@ static NSString *find_game_root(NSString *docs) {
     NSString *_gameRoot;
     UIButton *_start;
     UISwitch *_audio;
-    UILabel *_audioLabel;
+    UILabel *_audioLabel, *_consoleLabel;
+    UISwitch *_console;
+    UISegmentedControl *_fps;
+    UIButton *_shareLog;
     UIView *_controls;
     CADisplayLink *_layoutTimer;
     BOOL _started, _showWASD;
@@ -235,21 +243,52 @@ static NSString *find_game_root(NSString *docs) {
     [_start setTitle:@"Start" forState:UIControlStateNormal];
     [_start addTarget:self action:@selector(start) forControlEvents:UIControlEventTouchUpInside];
     _start.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:_start];
-    _audio=[UISwitch new];_audio.on=NO;_audio.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:_audio];
-    _audioLabel=[UILabel new];_audioLabel.text=@"Enable game audio (experimental)";_audioLabel.textColor=UIColor.whiteColor;
+    _audio=[UISwitch new];_audio.on=YES;_audio.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:_audio];
+    _audioLabel=[UILabel new];_audioLabel.text=@"Game audio";_audioLabel.textColor=UIColor.whiteColor;
     _audioLabel.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:_audioLabel];
+    _console=[UISwitch new];_console.on=YES;_console.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:_console];
+    _consoleLabel=[UILabel new];_consoleLabel.text=@"Developer console";_consoleLabel.textColor=UIColor.whiteColor;_consoleLabel.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:_consoleLabel];
+    _fps=[[UISegmentedControl alloc] initWithItems:@[@"30 FPS",@"60 FPS"]];_fps.selectedSegmentIndex=1;_fps.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:_fps];
+    _shareLog=[UIButton buttonWithType:UIButtonTypeSystem];[_shareLog setTitle:@"Share last log" forState:UIControlStateNormal];_shareLog.translatesAutoresizingMaskIntoConstraints=NO;
+    [_shareLog addTarget:self action:@selector(shareLog:) forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:_shareLog];
     [NSLayoutConstraint activateConstraints:@[
         [_status.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [_status.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:-30],
+        [_status.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:-110],
         [_status.widthAnchor constraintLessThanOrEqualToAnchor:self.view.widthAnchor multiplier:.85],
         [_start.topAnchor constraintEqualToAnchor:_status.bottomAnchor constant:20],
         [_start.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [_audio.topAnchor constraintEqualToAnchor:_start.bottomAnchor constant:20],
         [_audio.leadingAnchor constraintEqualToAnchor:self.view.centerXAnchor constant:90],
         [_audioLabel.centerYAnchor constraintEqualToAnchor:_audio.centerYAnchor],
-        [_audioLabel.trailingAnchor constraintEqualToAnchor:_audio.leadingAnchor constant:-12]
+        [_audioLabel.trailingAnchor constraintEqualToAnchor:_audio.leadingAnchor constant:-12],
+        [_console.topAnchor constraintEqualToAnchor:_audio.bottomAnchor constant:12],
+        [_console.leadingAnchor constraintEqualToAnchor:_audio.leadingAnchor],
+        [_consoleLabel.centerYAnchor constraintEqualToAnchor:_console.centerYAnchor],
+        [_consoleLabel.trailingAnchor constraintEqualToAnchor:_console.leadingAnchor constant:-12],
+        [_fps.topAnchor constraintEqualToAnchor:_console.bottomAnchor constant:12],
+        [_fps.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [_shareLog.topAnchor constraintEqualToAnchor:_fps.bottomAnchor constant:10],
+        [_shareLog.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor]
     ]];
     [self refreshGameStatus];
+}
+- (void)shareLog:(UIButton*)sender {
+    NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    NSString *source=[docs stringByAppendingPathComponent:@"vamplog.txt"];
+    NSString *dir=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSString *snapshot=[dir stringByAppendingPathComponent:@"vamplog.txt"];
+    NSFileManager *fm=NSFileManager.defaultManager;NSError *err=nil;
+    if(![fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:&err]||
+       ![fm copyItemAtPath:source toPath:snapshot error:&err]){
+        [fm removeItemAtPath:dir error:nil];
+        _status.text=[NSString stringWithFormat:@"Log unavailable: %@",err.localizedDescription];return;
+    }
+    UIActivityViewController *vc=[[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:snapshot]] applicationActivities:nil];
+    vc.popoverPresentationController.sourceView=sender;vc.popoverPresentationController.sourceRect=sender.bounds;
+    vc.completionWithItemsHandler=^(UIActivityType type,BOOL completed,NSArray *items,NSError *error){
+        (void)type;(void)completed;(void)items;(void)error;[fm removeItemAtPath:dir error:nil];
+    };
+    [self presentViewController:vc animated:YES completion:nil];
 }
 - (void)refreshGameStatus {
     if(_started)return;
@@ -320,7 +359,8 @@ static NSString *find_game_root(NSString *docs) {
     NSUInteger i=0;
     for(UIView *b in _controls.subviews){
         if(i==14){b.frame=CGRectMake(pad,pad,64,36);i++;continue;}
-        if(i==15){b.frame=CGRectMake(bounds.size.width-pad-64,pad,64,36);break;}
+        if(i==15){b.frame=CGRectMake(bounds.size.width-pad-64,pad,64,36);i++;continue;}
+        if(i==16){b.frame=CGRectMake(bounds.size.width-pad-114,pad,44,36);break;}
         BOOL left=i<4;
         CGFloat x=left?pad:bounds.size.width-pad-3*(size+gap);
         CGFloat y=bounds.size.height-pad-(left?2:4)*(size+gap);
@@ -342,7 +382,7 @@ static NSString *find_game_root(NSString *docs) {
         _status.text=[NSString stringWithFormat:@"Cannot open vamplog.txt: %s",strerror(errno)];return;
     }
     NSSetUncaughtExceptionHandler(log_uncaught_exception);
-    fprintf(stderr,"[ios] Bloodlines diagnostics v5 | %s | iPadOS %s | physical memory %llu MiB\n",
+    fprintf(stderr,"[ios] Bloodlines diagnostics v6 | %s | iPadOS %s | physical memory %llu MiB\n",
             NSDate.date.description.UTF8String,UIDevice.currentDevice.systemVersion.UTF8String,
             (unsigned long long)(NSProcessInfo.processInfo.physicalMemory>>20));
     log_memory("Start pressed");
@@ -360,7 +400,7 @@ static NSString *find_game_root(NSString *docs) {
         fprintf(stderr,"[ios] cannot create Saves: %s\n",saveError.localizedDescription.UTF8String ?: "(unknown)");
         _status.text=@"Cannot create Saves. See vamplog.txt.";return;
     }
-    _started=YES;_status.hidden=YES;_start.hidden=YES;_audio.hidden=YES;_audioLabel.hidden=YES;
+    _started=YES;_status.hidden=YES;_start.hidden=YES;_audio.hidden=YES;_audioLabel.hidden=YES;_console.hidden=YES;_consoleLabel.hidden=YES;_fps.hidden=YES;_shareLog.hidden=YES;
     _game=[BLGameView new];_game.multipleTouchEnabled=YES;
     CAMetalLayer *layer=(CAMetalLayer*)_game.layer;layer.opaque=YES;layer.framebufferOnly=NO;layer.allowsNextDrawableTimeout=YES;layer.maximumDrawableCount=2;
     [self.view addSubview:_game];
@@ -383,6 +423,7 @@ static NSString *find_game_root(NSString *docs) {
     keyboard.backgroundColor=[UIColor colorWithWhite:0 alpha:.55];keyboard.layer.cornerRadius=9;
     [keyboard addTarget:self action:@selector(keyboardToggle:) forControlEvents:UIControlEventTouchUpInside];
     [_controls addSubview:keyboard];
+    UIButton *tilde=[self control:@"~" tag:kVK_ANSI_Grave];tilde.accessibilityLabel=@"Toggle developer console";[_controls addSubview:tilde];
     fprintf(stderr,"[ios] attaching UIKit Metal layer\n");
     bl_ios_attach_layer(layer,(uint32_t)self.view.window.screen.maximumFramesPerSecond);
     [self relayout];
@@ -401,13 +442,13 @@ static NSString *find_game_root(NSString *docs) {
     setenv("BL_PACING","0",1);setenv("BL_ANISO","1",1);
     setenv("BL_HEAP_TRACE","1",1);setenv("BL_THREAD_TRACE","1",1);setenv("BL_LOADER_TRACE","1",1);
     setenv("BL_LONG_WAIT_TRACE","1",1);setenv("BL_TAA","0",1);
-    setenv("BL_FPS_MAX","60",1);setenv("BL_UPSCALER","none",1);setenv("BL_UPSCALER_QUALITY","native",1);
-    const char *off[]={"BL_FRAMEGEN","BL_HDR","BL_DEEP_COLOR","BL_AO","BL_SSR","BL_GI","BL_SSIL","BL_SSS","BL_FOG","BL_SHADOWS","BL_UPSCALE","BL_REMODEL","BL_ROUND","BL_SKIN_DETAIL","BL_REBAKE","BL_FULL_TEXTURES","BL_DOF","BL_MBLUR","BL_WET","BL_MIST","BL_GLARE","BL_EXPOSURE","BL_BLOOM","BL_SHARPEN","BL_COMPASS","BL_PBR","BL_DETAIL","BL_CLOTH_DETAIL","BL_RAW_MOUSE","BL_PROP_SHADOWS","BL_CONTACT","BL_PCSS","BL_HAIR_MESH"};
+    setenv("BL_IOS_CONSOLE",_console.on?"1":"0",1);setenv("BL_FPS_MAX",_fps.selectedSegmentIndex==0?"30":"60",1);setenv("BL_UPSCALER","none",1);setenv("BL_UPSCALER_QUALITY","native",1);
+    const char *off[]={"BL_BSP_ENHANCEMENTS","BL_LIGHTMAP_SMOOTH","BL_CHARLIGHT","BL_FRAMEGEN","BL_HDR","BL_DEEP_COLOR","BL_AO","BL_SSR","BL_GI","BL_SSIL","BL_SSS","BL_FOG","BL_SHADOWS","BL_UPSCALE","BL_REMODEL","BL_ROUND","BL_SKIN_DETAIL","BL_REBAKE","BL_FULL_TEXTURES","BL_DOF","BL_MBLUR","BL_WET","BL_MIST","BL_GLARE","BL_EXPOSURE","BL_BLOOM","BL_SHARPEN","BL_COMPASS","BL_PBR","BL_DETAIL","BL_CLOTH_DETAIL","BL_RAW_MOUSE","BL_PROP_SHADOWS","BL_CONTACT","BL_PCSS","BL_HAIR_MESH"};
     for(unsigned i=0;i<sizeof off/sizeof off[0];i++)setenv(off[i],"0",1);
     fprintf(stderr,"[ios] safe startup; sound %s, intro movies skipped\n",_audio.on?"enabled":"disabled");
     void (^completion)(int)=^(int rc){
         [self->_game closeKeyboard];[self->_game resetInput];self->_game.hidden=YES;self->_controls.hidden=YES;
-        [self->_layoutTimer invalidate];self->_status.hidden=NO;self->_status.text=[NSString stringWithFormat:@"Runtime finished (%d). Relaunch the app to restart.",rc];
+        [self->_layoutTimer invalidate];self->_status.hidden=NO;self->_shareLog.hidden=NO;self->_status.text=[NSString stringWithFormat:@"Runtime finished (%d). Relaunch the app to restart.",rc];
     };
     void *session=(__bridge_retained void*)@{@"root":root,@"completion":[completion copy]};
     pthread_attr_t attr;pthread_attr_init(&attr);pthread_attr_setstacksize(&attr,8u<<20);

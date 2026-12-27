@@ -1,186 +1,95 @@
-# Bloodlines-MacOS-Metal
+<p align="center"><img src="assets/branding/banner.png" alt="Bloodlines for iPadOS" width="100%"></p>
 
-A static recompilation of *Vampire: The Masquerade – Bloodlines* (Troika, 2004) to
-native arm64 macOS, with Direct3D 9 drawn through Metal.
+# Bloodlines for iPadOS
 
-This repository holds only the runtime and the tools. **It contains no game files and
-no recompiled game code.** You need your own copy of the game (the GOG release, with
-the Unofficial Patch it ships with). The tools translate your copy's DLLs on your Mac;
-the result stays in `build/` and must not be shared.
+Native ARM64 / Metal runtime for your own legally obtained copy of the 2004 game. Based on [Bloodlines-MacOS-Metal](https://github.com/Alyx-ML/Bloodlines-MacOS-Metal). Static recompilation, no JIT or jailbreak required by the runtime. Tested in development on iPad A16; this release is a **candidate**, not a device-certified stable build.
 
-## How it works
+**The repository contains no game files or recompiled game code.** The full game app must be built privately on your Mac from supported original DLLs. Public release probe binaries contain only synthetic tests, not the game.
 
-- Each 32-bit x86 game DLL is translated with
-  [SR/SRW](https://github.com/M-HT/SR) (a git submodule) to LLasm and then LLVM IR,
-  and compiled to an arm64 object.
-- The runtime (`runtime/`) provides what the game imports, written natively for
-  macOS:
-  - Win32 (files, threads, windows, registry, GDI text) on AppKit and Core Text.
-  - DirectInput on AppKit events and GameController.
-  - DirectSound on Core Audio.
-  - Direct3D 9 on Metal, with the D3D9 shaders translated to Metal Shading Language.
-- `tests/boot.c` loads the recompiled modules and calls `LauncherMain`, as
-  `Vampire.exe` does.
-- The supported game files are pinned by SHA-256 (`modules/hashes.txt`); the tools
-  refuse anything else.
+## 1. Build on your Mac
 
-Progress, what was verified and what was not are in [PORTING_LOG.md](PORTING_LOG.md).
-
-## Building
-
-Requires:
-
-- A Mac with Apple silicon, running macOS 26 or later.
-- Xcode.
-- Homebrew LLVM (`/opt/homebrew/opt/llvm`). To use another LLVM, set `LLVM` to its
-  `bin` folder. The build stops early if `$LLVM/opt` is missing.
-- `ldc2` (the D compiler, for llasm).
-- Python 3. The tools run with `python3`. The texture and prop tools (`tex_*.py`,
-  `prop_*.py`) also need numpy and Pillow (`tools/requirements.txt`). Run those with a
-  Python that has them, such as Homebrew's `python3.13`. The macOS `python3` (3.9) does
-  not have them.
+Requirements: Apple Silicon Mac, Xcode with iPhoneOS SDK 26 or newer, Homebrew, Python 3, Git, and your own supported GOG game data. Unofficial Patch 11.1 is preferred; certain 12.0 DLLs are also supported, but Windows Loader.exe fixes are not automatically reproduced.
 
 ```sh
-git clone --recursive https://github.com/Alyx-ML/Bloodlines-MacOS-Metal
-cd Bloodlines-MacOS-Metal
-sh tools/build_tools.sh                       # SRW and llasm
-sh tools/rebuild_all.sh "/path/to/Bloodlines"  # translate the game DLLs (about 15 min)
-sh tools/build_runtime.sh
-sh tools/link_boot.sh                          # build/tests/boot
+git clone --recursive -b ipad-port https://github.com/checklist2012/Bloodlines-iPadOS-test.git Bloodlines-iPadOS
+cd Bloodlines-iPadOS
+brew install llvm ldc
+export LLVM="$(brew --prefix llvm)/bin"
+xcode-select -p
+xcrun --sdk iphoneos --show-sdk-version
 ```
 
-`CODEGEN_ONLY=1 sh tools/rebuild_all.sh ...` redoes only the LLVM steps (about a
-minute) when the translation itself has not changed.
-
-`sh tools/runtime_unit.sh` builds and runs the runtime's unit test
-(`tests/runtime_unit.c`). It needs no game files. Run `tools/build_runtime.sh` first.
-
-`sh tools/build_tests.sh` builds the other checks in `tests/` (shader, map and lighting
-tools, and the zlib and filesystem pilots once the modules are built) without running
-them. Each test's header says how to run it.
-
-Only one build runs at a time. Each build script takes a lock on `build/`. A second
-build waits until the first one ends. If the build that holds the lock is no longer
-running, the next build takes the lock over.
-
-## Running
+Set your actual game directory. Before compiling, **every required module must have a matching SHA-256** in [modules/hashes.txt](modules/hashes.txt). Different DLL builds may contain different addresses and must not be forced past this validation.
 
 ```sh
-cd build/tests
-BL_WINDOW=1 ./boot "/path/to/Bloodlines"
+GAME="$HOME/Downloads/VtMBUP"
+python3 tools/check_game_hashes.py "$GAME"
+sh tools/build_ios.sh "$GAME"
+open build/ios/app
 ```
 
-Without a command line, the game starts in a window with `-game Unofficial_Patch`
-when that folder exists. Saves and `config.cfg` live in
-`~/Library/Application Support/Vampire The Masquerade - Bloodlines/`.
+The build converts each supported DLL/ASI to ARM64, links the runtime and produces:
 
-Options (environment variables). These are the ones a player or tester needs:
+- `build/ios/app/Bloodlines.app`
+- `build/ios/app/Bloodlines.ipa`
 
-| Variable | Effect |
-| --- | --- |
-| `BL_WINDOW=1` | open a window (otherwise headless) |
-| `BL_AUDIO=0/1` | sound plays in a window by default; 0 mutes it, 1 plays it headless too |
-| `BL_FULLSCREEN=0/1` | start in a window or full screen; Cmd+Ctrl+F toggles |
-| `BL_FPS_MAX=n` | frame cap, default 60 (the game's physics expect it); 0 = no cap |
-| `BL_UPSCALER=u` | the upscaler: `metalfx` (default) or `fsr4` (AMD FSR 4); wins over the Visual tab's drop-down at start |
-| `BL_UPSCALER_QUALITY=q` | the 3D view's resolution before upscaling: `native` (default), `quality` (67%), `balanced` (59%), `performance` (50%) or `ultra` (33%); wins over the Visual tab's drop-down at start |
-| `BL_WIDESCREEN=stretch` | keep the game's 4:3 picture stretched; turns off the wide-screen correction and the wider field of view |
-| `BL_TONEMAP=t` | test tone maps, off by default: `filmic` (a published filmic curve), `pbr` (Khronos PBR Neutral), or `filmicx`/`pbrx`, which first expand highlights by `BL_TONEMAP_EXPAND` (0 to 1, default 0.8) |
-| `BL_ANISO=n` | anisotropic filtering, default 16, 1 = off |
-| `BL_UPSCALE=0` | use the game's own textures, not the upscaled ones |
-| `BL_REMODEL=0` | use the game's own prop models, not the remodels |
-| `BL_SHADER_EARLY=0` | compile shaders only when a draw first needs them; by default they compile in the background when the game creates them |
-| `BL_DEEP_COLOR=0` | 8-bit back buffer and window; by default the back buffer is 16-bit and the window 10-bit |
-| `BL_PACING=0` | plain presents; by default each frame is held for whole refreshes when the screen rate is a multiple of the cap (120 Hz ProMotion) |
-| `BL_PACING_STATS=1` | log how many refreshes apart frames reach the screen |
-| `BL_RAW_MOUSE=0` | use macOS's accelerated pointer for mouse look |
-| `BL_PAD_LOOK=n` | controller look speed, default 1400 |
-| `BL_DATA_DIR=dir` | where saves and settings go (`off` = the game folder) |
+The IPA defaults to unsigned for your normal signing/import workflow. It does not contain game data; copy that separately. Keep the locally linked files private. For a runtime-only update with unchanged validated modules/toolchain, use:
+```sh
+git pull --ff-only
+export LLVM="$(brew --prefix llvm)/bin"
+REUSE_MODULES=1 sh tools/build_ios.sh "$HOME/Downloads/VtMBUP"
+```
+For a new DLL version, translator change or first build, omit `REUSE_MODULES`.
 
-The effects. Each is a setting in the options, saved in the registry. Set to 0 or 1, the
-variable wins over the saved setting at start. A click in the options wins after that.
+## 2. Install and copy your game data
 
-| Variable | Option | Default |
-| --- | --- | --- |
-| `BL_AO` | Enhanced tab: Ambient Occlusion | off |
-| `BL_SSR` | Enhanced tab: Reflections | off |
-| `BL_HDR` | Enhanced tab: HDR | off |
-| `BL_FOG` | Enhanced tab: Volumetric Light | off |
-| `BL_SSS` | Enhanced tab: Skin Scattering | off |
-| `BL_SHADOWS` | Visual tab: Shadows set to Enhanced | off |
-| `BL_BLOOM` | Enhanced tab: Bloom | on |
-| `BL_EXPOSURE` | Enhanced tab: Eye Adaptation | on |
-| `BL_SSIL` | Enhanced tab: Bounced Light | on |
-| `BL_GI` | Enhanced tab: Global Illumination | on |
-| `BL_ROUND` | Enhanced tab: Smooth Characters | on |
-| `BL_SHARPEN` | Enhanced tab: Sharpening | on |
-| `BL_SKIN_DETAIL` | Enhanced tab: Skin Detail | on |
-| `BL_COMPASS` | Gameplay tab: the quest compass | on |
+Import the locally built IPA in your already configured LiveContainer or use normal compatible device signing. Open Bloodlines once but do not press Start. The app creates its Documents/Game directory.
 
-The other switches tune the effects or help with debugging. Each is explained in a
-comment in the file that reads it (for `metal_render.m`, mostly its header comment). The
-few without a comment are traces that log to stderr. By file:
+With regular installation: Files → On My iPad → Bloodlines → Game.
 
-- `runtime/d3d9/metal_render.m`: `BL_MAX_FRAMES`, `BL_DUMP_FRAME`, `BL_DUMP_DIR`,
-  `BL_DRAW_STATS`, `BL_DRAW_DUMP`, `BL_TEX_STATS`, `BL_MOVIE_DUMP`, `BL_SHADER_STATS`,
-  `BL_SHADER_SALT`, `BL_GPU_STATS`, `BL_HITCH`, `BL_PREFETCH`, `BL_FF_TRACE`,
-  `BL_FORCE_VIEWPORT`, `BL_SHADOW_SHOW`, `BL_TAA_JITTER`,
-  `BL_AO_RADIUS`, `BL_AO_THICKNESS`, `BL_AO_STRENGTH`, `BL_AO_POWER`,
-  `BL_SSR_STRENGTH`, `BL_SSR_FRESNEL`, `BL_SSR_BLUR`, `BL_GLOSS`,
-  `BL_PBR`, `BL_PBR_BUMP`, `BL_PBR_SPEC`, `BL_POM_DEPTH`, `BL_POM_DIST`,
-  `BL_HDR_PEAK`, `BL_HDR_HEADROOM`, `BL_FOG_DENSITY`, `BL_FOG_DIST`,
-  `BL_SSS_WIDTH`, `BL_SSS_STRENGTH`, `BL_SSS_SHEEN`, `BL_SSS_THROUGH`, `BL_SSS_EYES`,
-  `BL_SHADOW_RES`, `BL_PCSS`, `BL_PCSS_SOFT`, `BL_PCSS_MAX`, `BL_PCSS_SEARCH`,
-  `BL_CONTACT`, `BL_CONTACT_LENGTH`, `BL_CONTACT_STRENGTH`,
-  `BL_PROP_SHADOWS`, `BL_PROP_SHADOWS_STRENGTH`, `BL_PROP_SHADOWS_RES`,
-  `BL_PROP_SHADOWS_NEAR`, `BL_PROP_SHADOWS_SOFT`, `BL_PROP_SHADOWS_DEBUG`,
-  `BL_PROP_SHADOWS_LOG`, `BL_SHADOWS_AB`,
-  `BL_SHARPEN_STRENGTH`, `BL_FSR4_SHARPNESS`, `BL_SKIN_DETAIL_STRENGTH`, `BL_SKIN_DETAIL_SIZE`,
-  `BL_SKIN_DETAIL_MAX`, `BL_SKIN_DETAIL_MAX_BODY`, `BL_SKIN_DETAIL_BODY`,
-  `BL_CLOTH_DETAIL`, `BL_CLOTH_DETAIL_STRENGTH`, `BL_CLOTH_DETAIL_SIZE`,
-  `BL_CLOTH_DETAIL_MAX`, `BL_DETAIL`, `BL_DETAIL_STRENGTH`, `BL_SHINE`,
-  `BL_CHARLIGHT`, `BL_CHARLIGHT_MIN`, `BL_HAIR_U`, `BL_HAIR_FADE`, `BL_HAIR_SOFT`,
-  `BL_HAIR_STRANDS`, `BL_HAIR_ROOT`, `BL_HAIR_GLOW`, `BL_HAIR_MESH`,
-  `BL_TESS`, `BL_TESS_ROUND`, `BL_PROP_TESS`, `BL_LIGHTMAP_SMOOTH`,
-  `BL_LIGHTMAP_SMOOTH_AT`, `BL_REBAKE`, `BL_BLOOM_STRENGTH`, `BL_BLOOM_THRESHOLD`,
-  `BL_BLOOM_AT`, `BL_EXPOSURE_RANGE`, `BL_SSIL_RADIUS`, `BL_SSIL_STRENGTH`,
-  `BL_SSIL_BLUR`, `BL_GI_MIX`, `BL_GI_LOG`
-- `runtime/d3d9/d3d9_objects.c`: `BL_D3D_TRACE` (also `d3d9_device.c`), `BL_QI_TRACE`,
-  `BL_COM_BT`, `BL_VIEWPORT_WATCH`
-- `runtime/d3d9/d3d9_resources.c`: `BL_DUMP_SHADERS`, `BL_LOCK_TRAP`
-- `runtime/d3d9/d3d9_shader.c`: `BL_FF_HIGHLIGHT`
-- `runtime/d3d9/dsound.c`: `BL_AUDIO_TRACE`
-- `runtime/d3d9/dinput8.c`: `BL_INPUT_TRACE`
-- `runtime/d3d9/lm_bake.m`: `BL_BAKE_NOSHADOW`, `BL_BAKE_RAYS`, `BL_BAKE_BLUR`
-- `runtime/d3d9/tex_detail.m`: `BL_TEX_DIR`
-- `runtime/bl_cocoa.m`: `BL_CLICKS`, `BL_KEYS` (scripted clicks and key presses)
-- `runtime/bl_msvcrt.c`: `BL_IMPORT_TRACE`, `BL_BACKTRACE_AT`
-- `runtime/bl_thread.c`: `BL_THREAD_TRACE`, `BL_WAIT_TRACE`
-- `runtime/bl_gdi.c`: `BL_GDI_TRACE`, `BL_FONT_TRACE`
-- `runtime/bl_registry.c`: `BL_REG_TRACE`
-- `runtime/bl_vm.c`: `BL_HEAP_TRACE`
-- `runtime/bl_hitch.c`: `BL_HITCH_STACKS`
-- `runtime/bl_vgui.c`: `BL_VGUI_CHECK`
-- `tests/bake_view.m`: `BL_BAKE_LIST`
+With LiveContainer: use the **data container belonging to Bloodlines**, rather than LiveContainer's own Documents/Game folder. In Files, locate LiveContainer's per-app data storage; its layout can vary by version. A typical nested layout is `LiveContainer/Data/Application/<Bloodlines container>/Documents/Game` (some versions expose the data folders under a different parent). Use the container created at first launch; never copy into another app's container or move existing saves. The launcher reports the relative game path it selected.
 
-Upscaled textures: export with `tools/tex_extract.py --map NAME`, put the upscaled PNG
-next to its export (an upscaler's `-suffix` on the name is fine), then run
-`tools/tex_pack.py`. It writes the upscaled textures to `build/hires/`, and the renderer
-draws each in place of the game's texture whose contents match the original exactly. The
-game's files are not touched: the game places wall and floor textures by their size, so
-only the GPU sees the larger ones.
+The game root must look like this:
 
-Controllers (Xbox, PlayStation, MFi) are mapped to the default key bindings; the
-layout is at the top of `runtime/bl_gamecontroller.m`.
+```text
+Documents/
+├── Game/
+│   ├── Bin/
+│   ├── Vampire/
+│   │   ├── maps/
+│   │   ├── cfg/
+│   │   └── ...
+│   ├── Unofficial_Patch/
+│   │   ├── maps/
+│   │   ├── cfg/
+│   │   └── ...
+│   └── (rest of your original game installation)
+├── Saves/                     (created by the app)
+└── vamplog.txt                (created when Start is tapped)
+```
 
-## Legal
+Copy your game installation as-is; do not rename directories to lower case or create empty patch folders. Game and Games are recognized, including one extra enclosing folder. The launcher reports **Unofficial Patch detected** and adds `-game Unofficial_Patch` when the real mod tree is present. If not detected, fix the directory layout before starting; the base game is the fallback.
 
-Vampire: The Masquerade – Bloodlines is © Activision; World of Darkness is © Paradox
-Interactive. This project is not affiliated with either and distributes none of
-their code or data.
+## 3. Play
 
-## Experimental iPadOS branch
+- Left side: floating movement joystick; right side: floating look joystick.
+- WASD toggles the optional movement buttons. Feed = F, Fire/Alt = mouse buttons, Inv = I.
+- Audio is enabled by default. Choose a 30 or 60 FPS cap before Start; 30 is a useful option for consistent frame times on A16.
+- Developer console is enabled by default (`-console`). Tap **~** to toggle it, then **Keys** to type using the iPad keyboard.
+- For character names, terminals or keypads, select the in-game text field first, then tap **Keys**.
+- First launch installs touch action bindings in the writable config once. Subsequent in-game rebinding is preserved. The runtime skips startup movie playback; this does not remove in-game story cinematics.
 
-See [ios/README.md](ios/README.md) for the separate device-target build, preliminary
-VM/LLasm probe, local IPA packaging and current verification limits. The default
-macOS build is unchanged in intent; iPadOS support is not yet device-validated.
+## 4. Crash reports and troubleshooting
+
+After a crash, reopen Bloodlines **without pressing Start** and tap **Share last log**. Or copy `vamplog.txt` from the app's Documents folder. The previous run is kept as `vamplog.previous.txt`. For an abrupt termination without a logged exception, also check Settings → Privacy & Security → Analytics & Improvements → Analytics Data for the matching app/LiveContainer crash or JetsamEvent. Remove personal identifiers before sharing if desired.
+
+Back up Documents/Saves before upgrading. No need to recopy the game for a runtime-only update when the data container is preserved.
+
+## Development
+
+- [iPadOS technical build and diagnostics](ios/README.md)
+- [Original macOS instructions (archived)](docs/UPSTREAM-MACOS.md)
+- [Porting notes](PORTING_LOG.md)
+- [Supported module SHA-256 values](modules/hashes.txt)
+
+The artwork is an original gothic chibi vampire mascot. The game and its trademarks belong to their respective owners; this is an unofficial compatibility project.

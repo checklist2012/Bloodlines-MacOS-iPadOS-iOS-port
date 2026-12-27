@@ -104,7 +104,7 @@ static const struct { uint8_t mac,dik,vk; } keys[]={
     {kVK_ANSI_A,0x1e,'A'},{kVK_ANSI_S,0x1f,'S'},{kVK_ANSI_D,0x20,'D'},
     {kVK_ANSI_F,0x21,'F'},{kVK_ANSI_Z,0x2c,'Z'},{kVK_ANSI_C,0x2e,'C'},
     {kVK_ANSI_W,0x11,'W'},{kVK_ANSI_E,0x12,'E'},{kVK_ANSI_R,0x13,'R'},
-    {kVK_ANSI_I,0x17,'I'},{kVK_ANSI_K,0x25,'K'},{kVK_ANSI_L,0x26,'L'},{kVK_Return,0x1c,0x0d},
+    {kVK_ANSI_Grave,0x29,0xc0},{kVK_ANSI_I,0x17,'I'},{kVK_ANSI_K,0x25,'K'},{kVK_ANSI_L,0x26,'L'},{kVK_Return,0x1c,0x0d},
     {kVK_Tab,0x0f,9},{kVK_Space,0x39,32},{kVK_Escape,1,27},
     {kVK_Shift,0x2a,0x10},{kVK_Control,0x1d,0x11},
     {kVK_LeftArrow,0xcb,0x25},{kVK_RightArrow,0xcd,0x27},
@@ -117,8 +117,8 @@ void bl_cocoa_key(uint16_t mac,int down) {
         bl_input_key(dik,down); bl_input_vk(vk,down);
         uint32_t lp=1|((dik&127)<<16)|((dik&128)?1u<<24:0)|(down?0:3u<<30);
         bl_u32_PostMessageA_c(hwnd,down?0x100:0x101,vk,lp);
-        if(down && (vk==13 || vk==9 || vk==32 || (vk>='A'&&vk<='Z')))
-            bl_u32_PostMessageA_c(hwnd,0x102,vk>='A'&&vk<='Z'?vk+32:vk,lp);
+        if(down && (vk==13 || vk==9 || vk==32 || vk==0xc0 || (vk>='A'&&vk<='Z')))
+            bl_u32_PostMessageA_c(hwnd,0x102,vk==0xc0?96:vk>='A'&&vk<='Z'?vk+32:vk,lp);
         return;
     }
 }

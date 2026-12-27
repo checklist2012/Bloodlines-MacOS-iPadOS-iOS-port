@@ -43,9 +43,9 @@ Never commit certificates, profiles or generated IPAs. Enable Developer Mode for
 
 In Files → On My iPad → Bloodlines, copy the original game data into `Game` (or `Games`) so `Vampire` and the optional `Unofficial_Patch` mod tree sit beside each other. One extra enclosing directory is supported. The launcher reports whether UP data was found; an empty patch folder or save overlay is not a patch installation. Start the app. In play, touch the left half for a floating movement stick and the right half for a floating look stick; both disappear on release. The WASD toggle shows the old movement buttons; Inv sends I. Menu touches retain absolute pointer control. Other action buttons and controller mapping remain. Tap the in-game text field first, then **Keys** in the top-right to open the iPad keyboard for character names, game terminals and codes; use the accessory Enter or Done to submit or hide it. Text is Windows ANSI (ASCII and Windows-1252); unsupported Unicode is not transmitted. The game owns the text field, so the keyboard is opened manually rather than by guessing VGUI focus. The game uses a UIKit-managed Metal layer and a RemoteIO audio backend candidate. Saving is routed to Documents/Saves; keep app data backed up.
 
-The compatibility startup defaults to `-nosound`, skips the intro movies,
+The compatibility startup enables sound by default, skips the intro movies,
 and switches off desktop-oriented shader prefetch, effects and frame pacing. D5 drops stale presentation jobs across scene changes, pauses the guest at a completed frame boundary and restarts RemoteIO when active. Audio is gated until the guest processes focus again. D4 also disables temporal scaling and per-character motion history, skips the disabled compass map scan, caches font metrics and records waits longer than one second.
-Enable the experimental audio switch before Start to test sound separately.
+Disable the audio switch before Start to isolate sound-related problems. The console switch adds `-console`; select 30 or 60 FPS. RC1 limits texture cache retention, disables optional BSP/lightmap enhancement passes and installs default touch bindings once.
 The startup also tries `-heapsize 393216` (384 MiB; engine support is not yet
 verified). An optional plain-text `heap-kib.txt` in Documents overrides this
 hint, from 204800 to 524288 KiB. The runtime logs guest arena sizes and the
@@ -65,12 +65,12 @@ does not rotate the log. Share the log after a crash, even if it ends abruptly.
 OS termination (for example memory pressure / watchdog) may not execute any
 crash handler; the last successful phase and corresponding iPadOS Analytics
 report are useful in that case. Logs remain local; this build redirects the
-runtime's standard streams to the log rather than the device console. Full
+runtime's standard streams to the log rather than the device console. Use Share last log on the launch screen to share a snapshot. Full
 per-import tracing is deliberately not enabled by default to avoid excessive
 logging overhead during gameplay.
 
 ## What is not verified yet
-- Xcode / iphoneos compilation, LLVM relocation and actual on-device signing.
+- Full RC1 device build, signing and repeatable on-device testing. Earlier builds were tested on iPad A16.
 - 4 GiB guest address window placement across repeated cold launches, memory pressure and larger game image.
 - All translated modules loading, D3D9 shaders and BC texture upload, game menus/save, audio interruptions, controller/touch coexistence, and app suspend/resume. The probe checks BC support; the runtime includes a software DXT fallback for unsupported BC textures.
 - Host regression tests on macOS and fidelity/performance on A16. The optional FSR 4 dependency is not linked and enhancements are disabled initially.

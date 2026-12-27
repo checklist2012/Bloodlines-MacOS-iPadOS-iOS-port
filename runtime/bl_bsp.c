@@ -182,6 +182,8 @@ void bl_bsp_note_open(const char *host_path)
 {
     size_t n = strlen(host_path);
     if (n < 4 || strcasecmp(host_path + n - 4, ".bsp") || !strcasestr(host_path, "/maps/")) return;
+    const char *enhance=getenv("BL_BSP_ENHANCEMENTS");
+    if(enhance&&!strcmp(enhance,"0"))return; // optional renderer pass only; the engine still opens its BSP
     if (bl_compass_note_map) bl_compass_note_map(host_path);
     pthread_mutex_lock(&lock);
     int same = map && !strcmp(map->path, host_path);

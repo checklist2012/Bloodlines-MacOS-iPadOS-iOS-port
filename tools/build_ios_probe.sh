@@ -24,6 +24,7 @@ bl_cc -std=c2x -O2 -DPTROFS_64BIT=1 -I"$HERE/runtime" -I"$SUPPORT" -c "$HERE/run
 bl_cc -fobjc-arc -O2 -I"$HERE/runtime" -c "$HERE/ios/probe.m" -o "$OUT/probe.o"
 bl_cc "$OUT/probe.o" "$OUT/vm.o" "$OUT/invoke.o" "$OUT/ios_abi_fixture.o" -framework UIKit -framework Metal -framework Foundation -o "$APP/Bloodlines"
 cp "$HERE/ios/Info.plist" "$APP/Info.plist"
+cp "$HERE"/assets/branding/AppIcon*.png "$APP/"
  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${BUNDLE_ID:-org.local.bloodlines.probe}" "$APP/Info.plist"
  /usr/libexec/PlistBuddy -c 'Set :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleApplication:0:UISceneDelegateClassName ProbeSceneDelegate' "$APP/Info.plist"
  /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName Bloodlines Probe' "$APP/Info.plist"

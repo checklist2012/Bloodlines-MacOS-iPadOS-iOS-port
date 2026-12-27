@@ -922,7 +922,11 @@ static void pbr_prefetch(uint32_t w, uint32_t h, uint32_t format, const uint8_t 
 // Textures given up by rewrites (texture_of), with the frame they were given up in, taken
 // again for a texture of the same kind once the GPU is surely done with them: a texture
 // the game rewrites every frame cycles through a few instead of a new one each time.
+#if TARGET_OS_IOS
+#define SPARE_MAX 16
+#else
 #define SPARE_MAX 64
+#endif
 static struct spare { void *t; unsigned long frame; } spare[SPARE_MAX];
 static int nspare;
 
@@ -12209,6 +12213,12 @@ void d3d_render_present(struct d3d_state *s)
     gi_frame_start();
     if (env_rebake) bl_rebake_get(1, 1);  // a new map's bake starts while its loading screen is up
     frames++;
+#if TARGET_OS_IOS
+    if(frames%32==0)for(int i=0;i<nspare;){
+        if(frames-spare[i].frame>120){CFRelease(spare[i].t);spare[i]=spare[--nspare];}
+        else i++;
+    }
+#endif
     bl_cocoa_script_input(frames, game_window);
     struct obj *bb = s->back_buffer;
     id<MTLTexture> back = bb ? target_texture(bb) : nil;

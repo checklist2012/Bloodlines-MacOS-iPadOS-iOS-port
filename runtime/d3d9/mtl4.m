@@ -1,5 +1,6 @@
 // Metal 4 encoders taking the renderer's Metal 3 calls (mtl4.h).
 #include <stdint.h>
+#include <TargetConditionals.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -14,7 +15,13 @@ static mtl4_upload_fn upload;
 // (each retained) and the frame each was last used in. Texture views and textures on a
 // buffer also keep what they view resident (`also`, refreshed with them).
 
-#define KEEP_FRAMES 300  // unused this long: dropped
+#if TARGET_OS_IOS
+#define KEEP_FRAMES 64
+#define SWEEP_FRAMES 32
+#else
+#define KEEP_FRAMES 300
+#define SWEEP_FRAMES 64
+#endif
 static struct entry {
     void *obj, *also;
     unsigned long last;
@@ -99,7 +106,7 @@ void mtl4_before_commit(void)
 void mtl4_end_frame(unsigned long frame)
 {
     now_frame = frame;
-    if (frame % 64 == 0) rebuild(cap, 1);
+    if (frame % SWEEP_FRAMES == 0) rebuild(cap, 1);
 }
 
 // --- setup -------------------------------------------------------------------------

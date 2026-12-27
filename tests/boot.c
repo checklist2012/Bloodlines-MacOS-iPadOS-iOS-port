@@ -48,7 +48,9 @@ int bl_boot_main(int argc, char **argv)
         const char *heap = getenv("BL_IOS_HEAP_KIB");
         unsigned long kib = heap ? strtoul(heap, NULL, 10) : 393216;
         if (kib < 204800 || kib > 524288) kib = 393216;
-        snprintf(ios_cmdline, sizeof ios_cmdline, "%s -novid -heapsize %lu", cmdline, kib);
+        const char *console = getenv("BL_IOS_CONSOLE");
+        snprintf(ios_cmdline, sizeof ios_cmdline, "%s -novid%s -heapsize %lu", cmdline,
+                 !console || strcmp(console,"0") ? " -console" : "", kib);
         cmdline = ios_cmdline;
     }
 #else

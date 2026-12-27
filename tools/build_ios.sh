@@ -39,6 +39,7 @@ bl_cc "$OUT/main.o" "$OUT/boot.o" "$@" \
     -framework ImageIO -framework AVFoundation -framework CoreMedia -framework CoreVideo -lcompression -lz \
     -o "$APP/Bloodlines"
 cp "$HERE/ios/Info.plist" "$APP/Info.plist"
+cp "$HERE"/assets/branding/AppIcon*.png "$APP/"
 mkdir -p "$APP/assets/fonts"
 cp "$HERE"/assets/fonts/*.ttf "$HERE"/assets/fonts/*-OFL.txt "$APP/assets/fonts/"
  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${BUNDLE_ID:-org.local.bloodlines.runtime}" "$APP/Info.plist"
