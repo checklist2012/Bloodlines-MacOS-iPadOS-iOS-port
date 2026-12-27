@@ -54,6 +54,8 @@ open build/macos/app
 
 This produces `Bloodlines.app` and `Bloodlines.app.zip`. On first launch choose your game folder, or copy your data into `~/Library/Application Support/Bloodlines/Game`. The archive contains privately recompiled game code; do not publish it.
 
+On the first launch after updating, the port repairs `MOUSE1` (`+attack`) and `MOUSE2` (`+attack2`) in the writable copy of `config.cfg` once. Other settings are preserved, and later custom bindings are not overwritten. Set `BL_REPAIR_COMBAT=0` to skip this migration.
+
 ## Run
 
 ```sh

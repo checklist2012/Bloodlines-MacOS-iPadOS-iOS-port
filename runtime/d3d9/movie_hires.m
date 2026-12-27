@@ -42,7 +42,9 @@ static void load(void)
     char *slash = strrchr(exe, '/');
     if (!slash) return;
     *slash = 0;  // build/tests
-    snprintf(dir, sizeof dir, "%s/../hires/movies", exe);
+    const char *resources = getenv("BL_BUNDLE_RESOURCES");
+    if (resources) snprintf(dir, sizeof dir, "%s/hires/movies", resources);
+    else snprintf(dir, sizeof dir, "%s/../hires/movies", exe);
     DIR *d = opendir(dir);
     if (!d) return;
     struct dirent *e;

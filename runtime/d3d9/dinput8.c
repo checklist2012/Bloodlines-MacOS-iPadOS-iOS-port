@@ -93,10 +93,15 @@ void bl_input_mouse_wheel(int dz)
     if (dz) push(KIND_MOUSE, DIMOFS_Z, (uint32_t)dz);
 }
 
+// Win32 GetKeyState must see mouse buttons as well as DirectInput. The
+// first three VK codes do not have the same indices as DIMOFS_BUTTON0..2.
+static const int mouse_vk[] = {0x01, 0x02, 0x04, 0x05, 0x06};
 void bl_input_mouse_button(int button, int down)
 {
     if (button < 0 || button >= 8) return;
     buttons[button] = down ? 0x80 : 0;
+    if ((unsigned)button < sizeof mouse_vk / sizeof mouse_vk[0])
+        bl_input_vk(mouse_vk[button], down);
     push(KIND_MOUSE, DIMOFS_BUTTON0 + (uint32_t)button, down ? 0x80 : 0);
 }
 

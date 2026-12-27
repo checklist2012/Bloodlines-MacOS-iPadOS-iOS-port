@@ -59,7 +59,9 @@ static void load_list(void)
     char *slash = strrchr(exe, '/');
     if (!slash) return;
     *slash = 0;  // build/tests
-    snprintf(dir, sizeof dir, "%s/../hires", exe);
+    const char *resources = getenv("BL_BUNDLE_RESOURCES");
+    if (resources) snprintf(dir, sizeof dir, "%s/hires", resources);
+    else snprintf(dir, sizeof dir, "%s/../hires", exe);
     nentries = read_list("index.txt", &entries);
     nnames = read_list("names.txt", &names);
     cache = [NSMapTable strongToWeakObjectsMapTable];

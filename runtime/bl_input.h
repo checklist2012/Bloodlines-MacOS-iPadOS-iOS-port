@@ -10,4 +10,4 @@ void bl_input_mouse_button(int button, int down);
 void bl_input_tick(uint32_t ms);       // timestamp for the events that follow
 int bl_input_mouse_exclusive(void);   // the game holds the mouse exclusively right now
 int bl_input_trace(void);             // BL_INPUT_TRACE is set
-void bl_input_vk(int vk, int down);   // Windows virtual key state for GetKeyState (bl_user32.c)
+void bl_input_vk(int vk, int down);   // Windows virtual key state for GetKeyState (bl_vk.c)

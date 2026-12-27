@@ -10,6 +10,7 @@
 #include <mach-o/dyld.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "bl_vm.h"
@@ -80,7 +81,9 @@ static void register_fonts(void)
     char *slash = strrchr(exe, '/');
     if (slash) *slash = 0;  // build/tests
     for (int k = 0; k < 2; k++) {
-        snprintf(path, sizeof path, "%s/../../assets/fonts/%s", exe, face_file[k]);
+        const char *resources = getenv("BL_BUNDLE_RESOURCES");
+        if (resources) snprintf(path, sizeof path, "%s/fonts/%s", resources, face_file[k]);
+        else snprintf(path, sizeof path, "%s/../../assets/fonts/%s", exe, face_file[k]);
         CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, strlen(path), false);
         CFErrorRef err = NULL;
         if (!CTFontManagerRegisterFontsForURL(url, kCTFontManagerScopeProcess, &err)) {

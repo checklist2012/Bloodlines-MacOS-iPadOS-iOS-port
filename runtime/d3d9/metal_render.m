@@ -817,7 +817,8 @@ static void pbr_paths_load(void)
     uint32_t n = sizeof exe;
     if (!_NSGetExecutablePath(exe, &n) && strrchr(exe, '/')) {
         *strrchr(exe, '/') = 0;  // build/tests
-        NSString *root = [[@(exe) stringByAppendingPathComponent:@"../textures/maps"] stringByStandardizingPath];
+        const char *resources = getenv("BL_BUNDLE_RESOURCES");
+        NSString *root = [[(resources ? @(resources) : @(exe)) stringByAppendingPathComponent:resources ? @"textures/maps" : @"../textures/maps"] stringByStandardizingPath];
         for (NSString *map in [NSFileManager.defaultManager contentsOfDirectoryAtPath:root error:nil]) {
             NSString *dir = [root stringByAppendingPathComponent:map];
             for (NSString *rel in [NSFileManager.defaultManager enumeratorAtPath:dir])
@@ -6283,7 +6284,8 @@ static int fsr4_try(char *why, size_t n)
     char exe[1024];
     uint32_t size = sizeof exe;
     if (_NSGetExecutablePath(exe, &size) != 0) return snprintf(why, n, "no path to the game"), 0;
-    NSString *dir = [[@(exe) stringByAppendingPathComponent:@"../../fsr4_assets"] stringByStandardizingPath];
+    const char *resources = getenv("BL_BUNDLE_RESOURCES");
+    NSString *dir = [[(resources ? @(resources) : @(exe)) stringByAppendingPathComponent:resources ? @"fsr4_assets" : @"../../fsr4_assets"] stringByStandardizingPath];
     const char *err = NULL;
     fsr4 = fsr4mtl_create(mtl, dir.fileSystemRepresentation, &err);
     if (!fsr4) return snprintf(why, n, "%s (%s)", err ? err : "no context", dir.fileSystemRepresentation), 0;

@@ -13,14 +13,14 @@ fi
 test "$(uname -s)" = Darwin || { echo "macOS is required for packaging." >&2; exit 1; }
 mkdir -p "$OUT"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/assets/fonts"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/fonts"
 cp "$BOOT" "$APP/Contents/MacOS/boot"
-cp "$HERE/assets/fonts/"* "$APP/assets/fonts/"
-# These optional, locally generated assets use paths relative to boot.
+cp "$HERE/assets/fonts/"* "$APP/Contents/Resources/fonts/"
+# Optional, locally generated assets stay in the standard signed resource directory.
 for name in hires textures; do
-    if [ -d "$HERE/build/$name" ]; then ditto "$HERE/build/$name" "$APP/Contents/$name"; fi
+    if [ -d "$HERE/build/$name" ]; then ditto "$HERE/build/$name" "$APP/Contents/Resources/$name"; fi
 done
-if [ -d "$HERE/build/fsr4_assets" ]; then ditto "$HERE/build/fsr4_assets" "$APP/fsr4_assets"; fi
+if [ -d "$HERE/build/fsr4_assets" ]; then ditto "$HERE/build/fsr4_assets" "$APP/Contents/Resources/fsr4_assets"; fi
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -53,6 +53,7 @@ if [ ! -d "$GAME/Vampire" ]; then
     exit 1
 fi
 export BL_WINDOW="${BL_WINDOW:-1}"
+export BL_BUNDLE_RESOURCES="$BIN/../Resources"
 cd "$BIN"
 exec "$BIN/boot" "$GAME" >"$DATA/vamplog.txt" 2>&1
 LAUNCH
@@ -67,6 +68,7 @@ for n in 16 32 128 256 512; do
 done
 iconutil -c icns "$TMP/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
 plutil -lint "$APP/Contents/Info.plist"
+codesign --force --sign - "$APP/Contents/MacOS/boot"
 codesign --force --sign - "$APP"
 codesign --verify --strict "$APP"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$OUT/Bloodlines.app.zip"

@@ -33,7 +33,9 @@ static void load_list(void)
         char *slash = strrchr(exe, '/');
         if (!slash) return;
         *slash = 0;  // build/tests
-        snprintf(dir, sizeof dir, "%s/../textures/characters", exe);
+        const char *resources = getenv("BL_BUNDLE_RESOURCES");
+        if (resources) snprintf(dir, sizeof dir, "%s/textures/characters", resources);
+        else snprintf(dir, sizeof dir, "%s/../textures/characters", exe);
     }
     char list[1100];
     snprintf(list, sizeof list, "%s/normals.txt", dir);
