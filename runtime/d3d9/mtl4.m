@@ -13,7 +13,7 @@ static mtl4_upload_fn upload;
 // (each retained) and the frame each was last used in. Texture views and textures on a
 // buffer also keep what they view resident (`also`, refreshed with them).
 
-#define KEEP_FRAMES 300  // unused this long: dropped
+static unsigned long keep_frames=180; // unused this long: dropped
 static struct entry {
     void *obj, *also;
     unsigned long last;
@@ -40,7 +40,7 @@ static void rebuild(size_t ncap, int sweep)
     table = calloc(ncap, sizeof *table), cap = ncap, used = 0;
     for (size_t i = 0; i < ocap; i++) {
         if (!old[i].obj) continue;
-        if (sweep && now_frame - old[i].last > KEEP_FRAMES) {
+        if (sweep && now_frame - old[i].last > keep_frames) {
             [set removeAllocation:(__bridge id<MTLAllocation>)old[i].obj];
             CFRelease(old[i].obj);
             dirty = 1;
@@ -105,6 +105,8 @@ void mtl4_end_frame(unsigned long frame)
 
 void mtl4_setup(id<MTLDevice> device, id<MTL4CommandQueue> queue, mtl4_upload_fn fn)
 {
+    const char *retention=getenv("BL_GPU_CACHE_FRAMES");
+    if(retention){unsigned long n=strtoul(retention,NULL,10);if(n>=64&&n<=600)keep_frames=n;}
     upload = fn;
     fence = [device newFence];
     MTL4ArgumentTableDescriptor *d = [MTL4ArgumentTableDescriptor new];

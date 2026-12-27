@@ -902,6 +902,7 @@ static void pbr_prefetch(uint32_t w, uint32_t h, uint32_t format, const uint8_t 
 #define SPARE_MAX 64
 static struct spare { void *t; unsigned long frame; } spare[SPARE_MAX];
 static int nspare;
+static int spare_limit=48;
 
 static id<MTLTexture> spare_take(MTLTextureDescriptor *d)
 {
@@ -923,7 +924,7 @@ static id<MTLTexture> spare_take(MTLTextureDescriptor *d)
 // Takes over the reference `t`; the oldest spare goes when there are too many.
 static void spare_give(void *t)
 {
-    if (nspare == SPARE_MAX) {
+    if (nspare >= spare_limit) {
         int o = 0;
         for (int i = 1; i < nspare; i++)
             if (spare[i].frame < spare[o].frame) o = i;
@@ -1872,6 +1873,8 @@ static void ensure_device(void)
     env_dump_dir = getenv("BL_DUMP_DIR");
     env_tex_stats = getenv("BL_TEX_STATS") != NULL;
     env_shadow_show = getenv("BL_SHADOW_SHOW") != NULL;
+    const char *spare_env=getenv("BL_GPU_SPARE_LIMIT");
+    if(spare_env){int n=atoi(spare_env);if(n>=16&&n<=SPARE_MAX)spare_limit=n;}
     fps_max = getenv("BL_FPS_MAX") ? atof(getenv("BL_FPS_MAX")) : 60;
     env_pacing = !(getenv("BL_PACING") && !strcmp(getenv("BL_PACING"), "0"));
     env_pacing_stats = getenv("BL_PACING_STATS") != NULL;
@@ -12078,6 +12081,10 @@ void d3d_render_present(struct d3d_state *s)
     gi_frame_start();
     if (env_rebake) bl_rebake_get(1, 1);  // a new map's bake starts while its loading screen is up
     frames++;
+    if(frames%64==0)for(int i=0;i<nspare;){
+        if(frames-spare[i].frame>300){CFRelease(spare[i].t);spare[i]=spare[--nspare];}
+        else i++;
+    }
     bl_cocoa_script_input(frames, game_window);
     struct obj *bb = s->back_buffer;
     id<MTLTexture> back = bb ? target_texture(bb) : nil;

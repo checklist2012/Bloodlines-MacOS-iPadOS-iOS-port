@@ -178,3 +178,25 @@ layout is at the top of `runtime/bl_gamecontroller.m`.
 Vampire: The Masquerade – Bloodlines is © Activision; World of Darkness is © Paradox
 Interactive. This project is not affiliated with either and distributes none of
 their code or data.
+
+
+## Apple Silicon memory tuning
+
+The macOS renderer now retains idle Metal residency entries for 180 frames and
+keeps at most 48 reusable spare textures. Idle spares older than 300 frames are
+released periodically. The settings are conservative and do not disable the
+desktop graphics effects. Override the bounds for experiments with
+`BL_GPU_CACHE_FRAMES=64..600` and `BL_GPU_SPARE_LIMIT=16..64`.
+
+For example, on a machine where memory usage is more important than retaining
+recent resources:
+
+```sh
+BL_WINDOW=1 BL_GPU_CACHE_FRAMES=96 BL_GPU_SPARE_LIMIT=24 ./boot "/path/to/your/game"
+```
+
+`BL_BSP_ENHANCEMENTS=0` additionally skips the runtime's optional second map
+parse; this is intended for reduced-effects profiles and disables features
+that depend on parsed world geometry (such as enhanced lighting and compass).
+It does not change the original engine's BSP loading. These options require
+testing on your Mac; they are not a measured FPS guarantee.
