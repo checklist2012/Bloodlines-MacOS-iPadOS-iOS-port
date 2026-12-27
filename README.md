@@ -1,4 +1,5 @@
-# Bloodlines-MacOS-Metal
+<p align="center"><img src="assets/branding/AppIcon.png" alt="Bloodlines" width="144"></p>
+<h1 align="center">Bloodlines-MacOS-Metal</h1>
 
 A static recompilation of *Vampire: The Masquerade – Bloodlines* (Troika, 2004) to
 native arm64 macOS, with Direct3D 9 drawn through Metal.
@@ -200,3 +201,7 @@ parse; this is intended for reduced-effects profiles and disables features
 that depend on parsed world geometry (such as enhanced lighting and compass).
 It does not change the original engine's BSP loading. These options require
 testing on your Mac; they are not a measured FPS guarantee.
+
+## Artwork credits
+
+Logo artwork by **zer0h**. Used here on a fair-use basis as project identification; all rights remain with their respective owners.
