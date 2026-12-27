@@ -31,3 +31,10 @@ void bl_cocoa_button(int b, int down);
 void bl_cocoa_wheel(int dz);
 void bl_cocoa_motion(int dx, int dy);
 void bl_cocoa_script_input(unsigned long frame, uint32_t hwnd);  // BL_CLICKS
+
+// Native combat route: capture state/edges on the guest thread, dispatch on Present.
+void bl_combat_capture(int captured);
+void bl_combat_world(int world);
+void bl_combat_reset(void);
+int bl_combat_route(int button,int down);
+void bl_combat_flush(void);

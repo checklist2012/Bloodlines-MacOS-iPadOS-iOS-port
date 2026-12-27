@@ -114,7 +114,7 @@ Copy your game installation as-is; do not rename directories to lower case or cr
 - For character names, terminals or keypads, select the in-game text field first, then tap **Keys**.
 - First launch installs touch action bindings in the writable config once. Subsequent in-game rebinding is preserved. The runtime skips startup movie playback; this does not remove in-game story cinematics.
 
-On the first launch after updating, the port repairs `MOUSE1` (`+attack`) and `MOUSE2` (`+attack2`) in the writable copy of `config.cfg` once. Other settings are preserved, and later custom bindings are not overwritten.
+Every launch reapplies `MOUSE1` (`+attack`) and `MOUSE2` (`+attack2`) in the writable config and an overlay of any existing loose `autoexec.cfg`, without editing the original game files. In mouse-look gameplay Fire and Alt are sent directly to the engine; menus retain normal mouse clicks. On Mac, use `BL_DIRECT_COMBAT=0` to disable direct routing or `BL_REPAIR_COMBAT=0` to disable binding enforcement.
 
 ## 4. Crash reports and troubleshooting
 

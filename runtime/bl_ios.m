@@ -146,8 +146,10 @@ void bl_cocoa_button(int b,int down) {
     static const uint32_t flags[]={1,2,16}, msgs[]={0x201,0x204,0x207};
     if(b<0||b>2||buttons[b]==!!down) return;
     buttons[b]=!!down;
+    if(bl_combat_route(b,down))return;
     mouse_flags=down?mouse_flags|flags[b]:mouse_flags&~flags[b]; bl_input_mouse_button(b,down);
     bl_u32_PostMessageA_c(hwnd,msgs[b]+!down,mouse_flags,cursor_lp());
+    bl_u32_PostMessageA_c(hwnd,0x200,mouse_flags,cursor_lp());
 }
 void bl_cocoa_motion(int dx,int dy) {
     bl_input_mouse_move(dx,dy); bl_window_move_cursor(dx,dy);
@@ -158,6 +160,7 @@ void bl_cocoa_wheel(int dz) {
     bl_u32_PostMessageA_c(hwnd,0x20a,mouse_flags|((uint32_t)(uint16_t)dz<<16),cursor_lp());
 }
 static void release_all(void) {
+    bl_combat_reset();
     bl_gc_release();
     for(int k=0;k<128;k++) if(held[k]) bl_cocoa_key(k,0);
     for(int b=0;b<3;b++) if(buttons[b]) bl_cocoa_button(b,0);
@@ -170,6 +173,7 @@ int bl_cocoa_pump(void) {
     last_pump_ns=now;
     @autoreleasepool {
         captured=active&&!text_input&&(bl_input_mouse_exclusive()||bl_window_cursor_hidden());
+        bl_combat_capture(captured);
         if(!captured)bl_ios_set_look(0,0);
         struct event batch[BL_IOS_QUEUE_CAP+1]; unsigned n; int lost;
         pthread_mutex_lock(&qlock);
@@ -220,4 +224,4 @@ void bl_cocoa_pump_if_idle(void) {
     if(!ready||!pthread_equal(game_thread,pthread_self()))return;
     if(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)-last_pump_ns>=16666667ull)bl_cocoa_pump();
 }
-void bl_cocoa_script_input(unsigned long frame,uint32_t window) { (void)frame;(void)window; bl_cocoa_pump(); }
+void bl_cocoa_script_input(unsigned long frame,uint32_t window) { (void)frame;(void)window; bl_cocoa_pump(); bl_combat_flush(); }
