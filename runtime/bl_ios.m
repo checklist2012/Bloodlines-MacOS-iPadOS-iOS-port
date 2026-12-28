@@ -90,7 +90,7 @@ void bl_cocoa_set_content_size(uint32_t w,uint32_t h) { width=w; height=h; }
 int bl_cocoa_image_pixels(uint32_t *w,uint32_t *h) { bl_ios_guest_size(w,h); return surface!=nil; }
 int bl_cocoa_refresh_rate(void) { return (int)refresh; }
 float bl_cocoa_edr_headroom(void) { return 1; }
-void bl_cocoa_capture_mouse(int on) { captured=on; }
+void bl_cocoa_capture_mouse(int on) { captured=on; bl_input_mouse_look(on); }
 void bl_cocoa_set_display_mode(int mode) { (void)mode; } // iPad is managed by UIKit
 void bl_cocoa_set_fullscreen(int on) { (void)on; }
 
@@ -173,7 +173,10 @@ int bl_cocoa_pump(void) {
     if(dt>.05)dt=.05;
     last_pump_ns=now;
     @autoreleasepool {
-        captured=active&&!text_input&&(bl_input_mouse_exclusive()||bl_window_cursor_hidden());
+        int was_captured=captured;
+        captured=active&&!text_input&&bl_input_capture_allowed(bl_window_cursor_hidden(),bl_input_mouse_exclusive());
+        if(captured&&!was_captured)bl_window_set_cursor(hwnd,width/2,height/2);
+        bl_input_mouse_look(captured);
         bl_combat_capture(captured);
         if(!captured)bl_ios_set_look(0,0);
         struct event batch[BL_IOS_QUEUE_CAP+1]; unsigned n; int lost;
@@ -201,7 +204,7 @@ int bl_cocoa_pump(void) {
                     case TEXT: guest_text((unsigned)e.a);break;
                     case KEY: bl_cocoa_key(e.a,e.b); break;
                     case BUTTON: bl_cocoa_button(e.a,e.b); break;
-                    case MOTION: bl_cocoa_motion(e.a,e.b); break;
+                    case MOTION: if(captured)bl_cocoa_motion(e.a,e.b); break;
                     case POSITION: bl_window_set_cursor(hwnd,e.a,e.b);
                         bl_u32_PostMessageA_c(hwnd,0x200,mouse_flags,cursor_lp()); break;
                 }

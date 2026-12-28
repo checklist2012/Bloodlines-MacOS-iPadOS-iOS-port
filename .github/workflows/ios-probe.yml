@@ -64,6 +64,11 @@ jobs:
           clang -Wall -Wextra -Werror -I runtime tests/combat_recovery.c -o "$RUNNER_TEMP/combat-recovery"
           "$RUNNER_TEMP/combat-recovery"
           python3 tests/test_wrap_client_combat.py
+      - name: Test inventory recovery and gameplay wrappers
+        run: |
+          clang -Wall -Wextra -Werror -I runtime tests/inventory_recovery.c -o "$RUNNER_TEMP/inventory-recovery"
+          "$RUNNER_TEMP/inventory-recovery"
+          python3 tests/test_wrap_gameplay.py
       - name: Test mobile input queue and focus recovery
         run: |
           clang -Wall -Wextra -Werror -I runtime tests/ios_event_queue.c -o "$RUNNER_TEMP/ios-event-queue"

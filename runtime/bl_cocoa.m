@@ -68,7 +68,7 @@ void bl_gc_release(void);
 static NSWindow *window;
 static CAMetalLayer *metal_layer;
 static uint32_t game_hwnd, client_w = 1024, client_h = 768;
-static int captured, mouse_buttons;
+static int captured, mouse_buttons, closing;
 static int buttons_down;          // the game's buttons 0-7 it saw go down (bit n)
 static uint8_t mac_down[128];     // keys the game saw go down, by Mac key code
 static NSEventModifierFlags mod_flags;  // the modifiers as last seen (modifiers)
@@ -114,8 +114,16 @@ void bl_display_mode_note(int mode);
 - (BOOL)windowShouldClose:(NSWindow *)sender
 {
     (void)sender;
-    bl_u32_PostMessageA_c(game_hwnd, WM_CLOSE, 0, 0);
-    return NO;  // the game destroys its window itself
+    if (!closing) {
+        closing = 1;
+        bl_cocoa_capture_mouse(0);
+        release_all();
+        bl_request_game_quit();
+        // Keep the emulated HWND and Metal layer alive until the engine quits.
+        // Destroying the guest window here leaves the renderer running.
+        [sender orderOut:nil];
+    }
+    return NO;
 }
 - (void)windowDidBecomeKey:(NSNotification *)n
 {
@@ -130,6 +138,7 @@ void bl_display_mode_note(int mode);
     (void)n;
     bl_cocoa_capture_mouse(0);
     release_all();
+    bl_input_release_focus();
     bl_u32_PostMessageA_c(game_hwnd, WM_KILLFOCUS, 0, 0);
     bl_u32_PostMessageA_c(game_hwnd, WM_ACTIVATE, 0, 0);
     bl_u32_PostMessageA_c(game_hwnd, WM_ACTIVATEAPP, 0, 0);
@@ -305,11 +314,13 @@ int bl_cocoa_image_pixels(uint32_t *width, uint32_t *height)
 
 void bl_cocoa_capture_mouse(int on)
 {
+    bl_input_mouse_look(on);
+    bl_combat_capture(on);
     if (!window || on == captured) return;
     captured = on;
-    bl_combat_capture(on);
     if (bl_input_trace()) fprintf(stderr, "[input] mouse %s\n", on ? "captured" : "released");
     if (on) {
+        bl_window_set_cursor(game_hwnd, (int32_t)client_w / 2, (int32_t)client_h / 2);
         // Park the real pointer in the middle of the window so clicks land on it.
         NSRect r = [window convertRectToScreen:window.contentView.frame];
         CGFloat top = NSMaxY(NSScreen.screens[0].frame);
@@ -619,7 +630,7 @@ int bl_cocoa_pump(void)
     int any = 0;
     // Capture the mouse while the game hides the cursor or holds the mouse exclusively,
     // and only while the window has focus.
-    bl_cocoa_capture_mouse(window.isKeyWindow && (bl_window_cursor_hidden() || bl_input_mouse_exclusive()));
+    bl_cocoa_capture_mouse(!closing && window.isKeyWindow && bl_input_capture_allowed(bl_window_cursor_hidden(), bl_input_mouse_exclusive()));
     if (window.isKeyWindow) bl_gc_poll(captured);
     @autoreleasepool {
         NSEvent *e;
@@ -648,7 +659,8 @@ int bl_cocoa_pump(void)
             case NSEventTypeOtherMouseDragged: case NSEventTypeLeftMouseDown: case NSEventTypeLeftMouseUp:
             case NSEventTypeRightMouseDown: case NSEventTypeRightMouseUp: case NSEventTypeOtherMouseDown:
             case NSEventTypeOtherMouseUp: case NSEventTypeScrollWheel:
-                if (captured || (e.window == window && mouse_for_game(e))) mouse(e);
+                if (!closing && ((e.window == window && mouse_for_game(e)) ||
+                    (captured && (e.type == NSEventTypeMouseMoved || e.type == NSEventTypeScrollWheel)))) mouse(e);
                 break;
             default: break;
             }

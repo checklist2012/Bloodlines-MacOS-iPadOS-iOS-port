@@ -39,3 +39,6 @@ void bl_combat_reset(void);
 int bl_combat_route(int button,int down);
 void bl_combat_feed(int down);
 void bl_combat_flush(void);
+
+int bl_combat_gameplay_active(void);
+void bl_request_game_quit(void);
