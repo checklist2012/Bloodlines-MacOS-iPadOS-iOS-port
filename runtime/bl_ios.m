@@ -13,6 +13,7 @@
 
 uint32_t bl_u32_PostMessageA_c(uint32_t h, uint32_t msg, uint32_t wp, uint32_t lp);
 void bl_window_set_cursor(uint32_t h, int32_t x, int32_t y);
+void bl_window_center_cursor(void);
 void bl_window_get_cursor(uint32_t h, int32_t *x, int32_t *y);
 void bl_window_move_cursor(int32_t dx, int32_t dy);
 int bl_window_cursor_hidden(void);
@@ -175,7 +176,7 @@ int bl_cocoa_pump(void) {
     @autoreleasepool {
         int was_captured=captured;
         captured=active&&!text_input&&bl_input_capture_allowed(bl_window_cursor_hidden(),bl_input_mouse_exclusive());
-        if(captured&&!was_captured)bl_window_set_cursor(hwnd,width/2,height/2);
+        if(captured&&!was_captured)bl_window_center_cursor();
         bl_input_mouse_look(captured);
         bl_combat_capture(captured);
         if(!captured)bl_ios_set_look(0,0);

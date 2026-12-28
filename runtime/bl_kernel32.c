@@ -310,6 +310,7 @@ static void install_touch_defaults(const char *cmdline)
 // game scripts, including archive-backed autoexec when no loose file exists,
 // keep the normal filesystem search order.
 static char combat_autoexec[2][1300];
+static int python_active_up;
 static const char *const combat_mods[2] = {"Vampire", "Unofficial_Patch"};
 static int combat_source(int mod, const char *file, char *out, size_t cap)
 {
@@ -413,10 +414,14 @@ static int python_read_path(const char *win, char *host, size_t cap)
 {
     if (!bl_path_to_host(win,host,cap)) return 0;
     if (!bl_python_path(game_dir,host)) return 1;
+    if (python_active_up && bl_python_mod_prefer(game_dir,host,cap)) {
+        if (getenv("BL_PYTHON_TRACE")) fprintf(stderr,"[python] active mod: %s -> %s\n",win,host);
+        return 1;
+    }
     const char *fallback=getenv("BL_PYTHON_BASE_FALLBACK");
     if ((!fallback || strcmp(fallback,"0")) && bl_python_base_fallback(game_dir,host,cap)) {
         static unsigned logged;
-        if (logged++<64 || getenv("BL_PYTHON_TRACE"))
+        if (getenv("BL_PYTHON_TRACE") && logged++<128)
             fprintf(stderr,"[python] base fallback: %s -> %s\n",win,host);
     }
     return 1;
@@ -424,11 +429,11 @@ static int python_read_path(const char *win, char *host, size_t cap)
 
 static void python_file_log(const char *host, int success, int error)
 {
-    if (!bl_python_path(game_dir,host)) return;
+    if (!getenv("BL_PYTHON_TRACE") || !bl_python_path(game_dir,host)) return;
     const char *dot=strrchr(host,'.');
     if (!dot || strcasecmp(dot,".py")) return; // imports probe many .pyc/.pyd names normally
     static unsigned ok, miss;
-    if ((success ? ok++<64 : miss++<64) || getenv("BL_PYTHON_TRACE"))
+    if (success ? ok++<128 : miss++<128)
         fprintf(stderr,"[python] %s: %s%s%s\n",success?"opened":"open failed",
                 host,success?"":": ",success?"":strerror(error));
 }
@@ -1578,6 +1583,8 @@ void bl_win32_init(const char *dir, const char *cmdline)
     snprintf(game_dir, sizeof game_dir, "%s", dir);
     size_t n = strlen(game_dir);
     if (n && game_dir[n - 1] == '/') game_dir[n - 1] = 0;
+    python_active_up = cmdline && (strcasestr(cmdline,"-game Unofficial_Patch") ||
+                                    strcasestr(cmdline,"-game \"Unofficial_Patch\""));
     migrate_data();
 #if TARGET_OS_IOS
     install_touch_defaults(cmdline);
@@ -1586,7 +1593,7 @@ void bl_win32_init(const char *dir, const char *cmdline)
     char script_dir[1300];
     static const char *const scripts[]={"Vampire/python","Vampire/python/lib",
         "Unofficial_Patch/python","Unofficial_Patch/python/lib"};
-    for (unsigned i=0;i<sizeof scripts/sizeof scripts[0];i++) {
+    if (getenv("BL_PYTHON_TRACE")) for (unsigned i=0;i<sizeof scripts/sizeof scripts[0];i++) {
         struct stat st;
         int n=snprintf(script_dir,sizeof script_dir,"%s/%s",game_dir,scripts[i]);
         int present=n>0 && (size_t)n<sizeof script_dir &&

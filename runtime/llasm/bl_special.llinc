@@ -98,3 +98,4 @@ funcv bl_vampire_InventoryThink $
 funcv bl_vampire_InventoryPlaced $
 funcv bl_client_MouseAccumulate $
 funcv bl_client_MouseApply $
+funcv bl_client_MouseFilter $

@@ -56,7 +56,7 @@ static void inventory_recover(_cpu *cpu, uint32_t player)
     }
     if (inventory_checked || !bl_combat_gameplay_active() ||
         !player || (int32_t)u32_at(player + 0x210) <= 0) return;
-    if (++inventory_ticks < 30) return;
+    if (++inventory_ticks < 3) return;
 
     // LocalPlayer is the owning entity; its character pointer is at +0xa8.
     uint32_t local = bl_call_guest(cpu, bl_h2g(vampire_LocalPlayer), BL_CDECL, 0, 0, NULL);
@@ -64,6 +64,10 @@ static void inventory_recover(_cpu *cpu, uint32_t player)
         inventory_ticks = 0;
         return;
     }
+    // Item definitions can arrive after the player entity. Retry without
+    // scanning weapon slots until the definitions are actually available.
+    uint32_t sections = bl_call_guest(cpu, bl_h2g(vampire_InventorySectionCount), BL_CDECL, 0, 0, NULL);
+    if (!sections || sections > 256) { inventory_ticks = 0; return; }
     inventory_checked = 1;
 
     unsigned owned = 0, other = 0, total = 0;
@@ -87,15 +91,9 @@ static void inventory_recover(_cpu *cpu, uint32_t player)
             !strcasecmp(name, "item_w_claws_protean5")) alternative = 1;
         if (!matched) ++other;
     }
-    uint32_t sections = bl_call_guest(cpu, bl_h2g(vampire_InventorySectionCount), BL_CDECL, 0, 0, NULL);
     unsigned mask = bl_inventory_repair_mask(owned, other, alternative);
-    fprintf(stderr, "[inventory] server slots=%u kit=%02x sections=%u repair=%02x\n",
-            total, owned, sections, mask);
     if (!mask) return;
-    if (!sections || sections > 256) {
-        fprintf(stderr, "[inventory] item definitions unavailable; not spawning items (check vdata/system/items.txt and packs)\n");
-        return;
-    }
+    fprintf(stderr, "[inventory] recovering missing basic equipment: slots=%u repair=%02x\n", total, mask);
 
     static uint32_t names[BL_KIT_COUNT];
     uint32_t vt = u32_at(player);
@@ -114,9 +112,11 @@ static void inventory_recover(_cpu *cpu, uint32_t player)
                 bl_basic_kit[j], result, has != 0);
     }
     // Only equip the recovered fists if the player now owns them and still
-    // has no active weapon, or if the whole inventory was missing.
+    // has no active weapon, or only has the unarmed placeholder active.
+    uint32_t active = this_call(cpu, vampire_GetActiveWeapon, player, 0, NULL);
+    uint32_t active_name = active ? u32_at(active + 0x11c) : 0;
     if ((mask & 1u) && names[BL_FISTS] && inventory_name(cpu, player, names[BL_FISTS]) &&
-        (!total || !this_call(cpu, vampire_GetActiveWeapon, player, 0, NULL))) {
+        (!active || (active_name && !strcasecmp(bl_g2h(active_name), bl_basic_kit[BL_UNARMED])))) {
         uint32_t args[] = {names[BL_FISTS], 0};
         bl_call_guest(cpu, wield, BL_THISCALL, player, 2, args);
         fprintf(stderr, "[inventory] requested native fists equip\n");

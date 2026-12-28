@@ -28,6 +28,7 @@ int bl_boot_main(int argc, char **argv)
         fprintf(stderr, "usage: %s <game dir> [command line]\n", argv[0]);
         return 2;
     }
+    fprintf(stderr,"[boot] executable: %s\n[boot] game folder: %s\n",argv[0],argv[1]);
     const char *cmdline = argc > 2 ? argv[2] : "-window";
 #ifdef BL_IOS_APP
     int nosound = getenv("BL_IOS_NOSOUND") && !strcmp(getenv("BL_IOS_NOSOUND"), "1");

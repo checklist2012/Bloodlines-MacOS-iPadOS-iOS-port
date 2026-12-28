@@ -574,6 +574,14 @@ void bl_window_get_cursor(uint32_t h, int32_t *x, int32_t *y)
     *x = cursor_x - (w ? w->x : 0), *y = cursor_y - (w ? w->y : 0);
 }
 
+// The guest's mouse-look uses the virtual desktop center, not the client area center.
+void bl_window_center_cursor(void)
+{
+    uint32_t w, h;
+    bl_screen_size(&w, &h);
+    cursor_x = (int32_t)w / 2; cursor_y = (int32_t)h / 2;
+}
+
 // Relative motion while the mouse is captured, kept on the virtual screen.
 void bl_window_move_cursor(int32_t dx, int32_t dy)
 {

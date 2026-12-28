@@ -10,6 +10,7 @@ HOOKS = {
         ("10106290", "client_MouseDeactivate", 0),
         ("101067D0", "client_MouseAccumulate", 0),
         ("101068A0", "client_MouseApply", 4),
+        ("10106410", "client_MouseFilter", 24),
         ("1016F1B0", "client_InventoryOpen", 4),
         ("1016F2C0", "client_InventoryClose", 0),
     ],

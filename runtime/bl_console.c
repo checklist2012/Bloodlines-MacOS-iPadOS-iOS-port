@@ -72,6 +72,17 @@ static int combat_enabled(void)
     const char *opt = getenv("BL_DIRECT_COMBAT");
     return !recovery_enabled() && opt && !strcmp(opt,"1");
 }
+// Optional alternative for a game build that does not activate the last
+// discipline via attack2. Only opt in explicitly; never cast twice.
+static int discipline_command_mode(void)
+{
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char *opt = getenv("BL_DISCIPLINE_COMMAND");
+        enabled = opt && !strcmp(opt, "1");
+    }
+    return enabled;
+}
 static int combat_eligible(void)
 {
     return combat_ready && combat_capture && combat_world && combat_enabled() &&
@@ -84,7 +95,8 @@ int bl_combat_gameplay_active(void)
 
 extern char client_MouseActivateOrig[], client_MouseDeactivateOrig[],
     client_InventoryOpenOrig[], client_InventoryCloseOrig[],
-    client_MouseAccumulateOrig[], client_MouseApplyOrig[], client_InventorySectionCount[];
+    client_MouseAccumulateOrig[], client_MouseApplyOrig[], client_MouseFilterOrig[], client_InventorySectionCount[];
+static int reset_mouse_filter;
 
 void bl_client_MouseActivate(_cpu *cpu)
 {
@@ -97,12 +109,14 @@ void bl_client_MouseDeactivate(_cpu *cpu)
 {
     uint32_t self = ecx;
     bl_input_game_mouse(0);
+    reset_mouse_filter = 1;
     bl_combat_capture(0);
     bl_call_guest(cpu, bl_h2g(client_MouseDeactivateOrig), BL_THISCALL, self, 0, NULL);
 }
 
 static void clear_client_mouse(uint32_t self)
 {
+    reset_mouse_filter = 1;
     *(uint32_t *)bl_g2h(self + 0x54) = 0;
     *(uint32_t *)bl_g2h(self + 0x58) = 0;
 }
@@ -122,16 +136,31 @@ void bl_client_MouseApply(_cpu *cpu)
     bl_call_guest(cpu, bl_h2g(client_MouseApplyOrig), BL_THISCALL, self, 1, &arg);
 }
 
+// Discard the previous smoothing sample after transitioning out of a UI.
+void bl_client_MouseFilter(_cpu *cpu)
+{
+    uint32_t args[6];
+    memcpy(args, bl_g2h(esp + 4), sizeof args);
+    if (reset_mouse_filter) {
+        *(uint32_t *)bl_g2h(args[2]) = 0;
+        *(uint32_t *)bl_g2h(args[3]) = 0;
+        reset_mouse_filter = 0;
+    }
+    bl_call_guest(cpu, bl_h2g(client_MouseFilterOrig), BL_STDCALL, 0, 6, args);
+}
+
 void bl_client_InventoryOpen(_cpu *cpu)
 {
     uint32_t self = ecx, arg = u32_at(esp + 4);
     bl_input_inventory(1);
+    reset_mouse_filter = 1;
+    bl_cocoa_capture_mouse(0);
     bl_combat_capture(0);
     bl_call_guest(cpu, bl_h2g(client_InventoryOpenOrig), BL_THISCALL, self, 1, &arg);
     int open = *(const uint8_t *)bl_g2h(self + 0x4d8);
     bl_input_inventory(open);
     static unsigned reports;
-    if (open && reports++ < 12) {
+    if (open && bl_input_trace() && reports++ < 12) {
         uint32_t sections = bl_call_guest(cpu, bl_h2g(client_InventorySectionCount), BL_CDECL, 0, 0, NULL);
         fprintf(stderr, "[inventory] client opened; sections=%u\n", sections);
     }
@@ -160,7 +189,7 @@ void bl_client_CombatBits(_cpu *cpu)
     uint32_t self = ecx, reset = *(const uint32_t *)bl_g2h(esp + 4);
     static uint32_t mask_addr;
     static unsigned calls, reports;
-    if (!calls++) fprintf(stderr, "[combat] usercmd bridge active\n");
+    if (bl_input_trace() && !calls++) fprintf(stderr, "[combat] usercmd bridge active\n");
     int eligible = reset && recovery_eligible();
     uint32_t blocked = 0;
     if (eligible) {
@@ -180,7 +209,7 @@ void bl_client_CombatBits(_cpu *cpu)
             requested |= recovery[i].held || recovery[i].pending || recovery[i].forwarded;
             bits = bl_recovery_sample(&recovery[i], bits, blocked, press[i], release[i], eligible);
         }
-        if (requested && (reports++ < 48 || getenv("BL_INPUT_TRACE")))
+        if (requested && bl_input_trace() && (bits != original || reports++ < 16))
             fprintf(stderr, "[combat] usercmd original=%08x result=%08x blocked=%08x eligible=%d\n",
                     original, bits, blocked, eligible);
     }
@@ -189,7 +218,9 @@ void bl_client_CombatBits(_cpu *cpu)
 
 void bl_combat_capture(int captured)
 {
-    combat_capture = !!captured;
+    captured = !!captured;
+    if (combat_capture == captured) return;
+    combat_capture = captured;
     if (!combat_capture) {
         memset(recovery, 0, sizeof recovery);
         for (int i=0;i<2;i++) bl_combat_cancel(&combat[i]);
@@ -197,7 +228,9 @@ void bl_combat_capture(int captured)
 }
 void bl_combat_world(int world)
 {
-    combat_world = !!world;
+    world = !!world;
+    if (combat_world == world) return;
+    combat_world = world;
     if (!combat_world) {
         memset(recovery, 0, sizeof recovery);
         for (int i=0;i<2;i++) bl_combat_cancel(&combat[i]);
@@ -211,11 +244,14 @@ void bl_combat_reset(void)
 int bl_combat_route(int button,int down)
 {
     if ((unsigned)button >= 2) return 0;
+    if (button == 1 && discipline_command_mode() &&
+        bl_combat_edge(&combat[1], down, combat_ready && bl_combat_gameplay_active()))
+        return 1;
     bl_recovery_edge(&recovery[button], down, recovery_eligible());
     int eligible= combat_eligible();
     int routed=bl_combat_edge(&combat[button],down,eligible);
     static unsigned fallback_logged;
-    if (down && !routed && (fallback_logged++ < 12 || getenv("BL_INPUT_TRACE")))
+    if (down && !routed && bl_input_trace() && fallback_logged++ < 64)
         fprintf(stderr,"[combat] normal mouse %d (ready=%d capture=%d world=%d dialog=%d)\n",
                 button,combat_ready,combat_capture,combat_world,bl_dialog_active());
     return routed;
@@ -306,7 +342,7 @@ static void python_probe(_cpu *cpu)
     static unsigned steady, attempted;
     if(attempted)return;
     static int enabled=-1;
-    if(enabled<0){const char *opt=getenv("BL_PYTHON_PROBE");enabled=!opt || strcmp(opt,"0");}
+    if(enabled<0){const char *opt=getenv("BL_PYTHON_PROBE");enabled=opt && !strcmp(opt,"1");}
     if(!enabled){attempted=1;return;}
     if(!combat_ready || !combat_capture || !combat_world ||
        bl_dialog_active() || bl_dialog_focus()>0){steady=0;return;}
@@ -351,20 +387,33 @@ void bl_combat_flush(void)
     python_probe(cpu);
     if (!combat[0].count && !combat[1].count && !combat[0].sent && !combat[1].sent) return;
     int eligible = combat_eligible();
+    int discipline = discipline_command_mode();
+    int right_eligible = discipline ? combat_ready && bl_combat_gameplay_active() : eligible;
     // Avoid guest work every frame while a button is held normally.
-    if (eligible && !combat[0].count && !combat[1].count) return;
+    if (!combat[0].count && !combat[1].count &&
+        (!combat[0].sent || eligible) && (!combat[1].sent || right_eligible)) return;
     uint32_t globals = ui_globals(cpu), ec = globals ? u32_at(globals) : 0;
     if (!ec) { memset(combat,0,sizeof combat); combat_ready=0; return; }
     static uint32_t cache[2][2];
     static const char *const cmds[2][2] = {{"-attack 241", "+attack 241"},
                                          {"-attack2 242", "+attack2 242"}};
     for (int i=0;i<2;i++) {
-        int down=bl_combat_take(&combat[i],eligible);
+        int down=bl_combat_take(&combat[i], i == 1 ? right_eligible : eligible);
         if (down < 0) continue;
+        if (i == 1 && discipline) {
+            // vdiscipline_int uses the game's own last discipline (or highest
+            // available on first use), checks resources and validates the target.
+            if (down) {
+                static uint32_t command;
+                uint32_t a=guest_str(&command,"vdiscipline_int");
+                if (a) bl_call_guest(cpu,bl_h2g(engine_ClientCmdOrig),BL_THISCALL,ec,1,&a);
+            }
+            continue;
+        }
         uint32_t a=guest_str(&cache[i][down],cmds[i][down]);
         bl_call_guest(cpu,bl_h2g(engine_ClientCmdOrig),BL_THISCALL,ec,1,&a);
         static unsigned logged;
-        if (logged++ < 64 || getenv("BL_INPUT_TRACE")) fprintf(stderr,"[combat] engine command %s\n",cmds[i][down]);
+        if (bl_input_trace() && logged++ < 64) fprintf(stderr,"[combat] engine command %s\n",cmds[i][down]);
     }
 }
 
