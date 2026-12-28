@@ -112,6 +112,7 @@ uint32_t bl_IDirectInput8A_CreateDevice_c(uint32_t self, uint32_t guid, uint32_t
 uint32_t bl_IDirectInputDevice8A_Acquire_c(uint32_t self);
 uint32_t bl_IDirectInputDevice8A_Unacquire_c(uint32_t self);
 uint32_t bl_IDirectInputDevice8A_GetDeviceState_c(uint32_t self, uint32_t size, uint32_t data);
+uint32_t bl_IDirectInputDevice8A_GetDeviceData_c(uint32_t self,uint32_t size,uint32_t out,uint32_t inout,uint32_t flags);
 void bl_input_mouse_move(int dx, int dy);
 void bl_input_mouse_button(int button, int down);
 uint32_t bl_u32_GetKeyState_c(uint32_t key);
@@ -471,6 +472,19 @@ static void mouse(void)
     check(mouse_bytes[12]==0x80 && mouse_bytes[13]==0x80,"dinput: quick taps survive one poll");
     bl_IDirectInputDevice8A_GetDeviceState_c(mouse_dev,16,state);
     check(mouse_bytes[12]==0 && mouse_bytes[13]==0,"dinput: quick taps release next poll");
+    bl_IDirectInputDevice8A_Unacquire_c(mouse_dev);
+    bl_IDirectInputDevice8A_Acquire_c(mouse_dev);
+    for (int i=0;i<600;i++) bl_input_mouse_move(1,1);
+    bl_input_mouse_button(0,1);bl_input_mouse_button(0,0);
+    bl_input_mouse_button(1,1);bl_input_mouse_button(1,0);
+    uint32_t count=guest_alloc(4), events=guest_alloc(512*20);
+    *(uint32_t*)bl_g2h(count)=512;
+    bl_IDirectInputDevice8A_GetDeviceData_c(mouse_dev,20,events,count,0);
+    uint32_t *data=bl_g2h(events), n=*(uint32_t*)bl_g2h(count);
+    unsigned edges=0;
+    for(uint32_t i=0;i<n;i++) if(data[i*5]==12 || data[i*5]==13) edges++;
+    check(edges==4,"dinput: motion saturation preserves all four combat edges");
+
     check(bl_u32_GetKeyState_c(1) == 0 && bl_u32_GetKeyState_c(2) == 0, "win32: both mouse buttons released");
 }
 

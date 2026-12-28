@@ -22,6 +22,7 @@
 
 #include "bl_bsp.h"
 #include "bl_path_case.h"
+#include "bl_python_files.h"
 #include "bl_vm_commit.h"
 #include "bl_cocoa.h"
 #include "bl_win32.h"
@@ -406,6 +407,32 @@ int bl_path_to_host(const char *win, char *host, size_t cap)
     return bl_resolve_path_case(host, strlen(game_dir));
 }
 
+// The script reader has its own read-only fallback; normal file mutations still
+// resolve the exact requested mod path.
+static int python_read_path(const char *win, char *host, size_t cap)
+{
+    if (!bl_path_to_host(win,host,cap)) return 0;
+    if (!bl_python_path(game_dir,host)) return 1;
+    const char *fallback=getenv("BL_PYTHON_BASE_FALLBACK");
+    if ((!fallback || strcmp(fallback,"0")) && bl_python_base_fallback(game_dir,host,cap)) {
+        static unsigned logged;
+        if (logged++<64 || getenv("BL_PYTHON_TRACE"))
+            fprintf(stderr,"[python] base fallback: %s -> %s\n",win,host);
+    }
+    return 1;
+}
+
+static void python_file_log(const char *host, int success, int error)
+{
+    if (!bl_python_path(game_dir,host)) return;
+    const char *dot=strrchr(host,'.');
+    if (!dot || strcasecmp(dot,".py")) return; // imports probe many .pyc/.pyd names normally
+    static unsigned ok, miss;
+    if ((success ? ok++<64 : miss++<64) || getenv("BL_PYTHON_TRACE"))
+        fprintf(stderr,"[python] %s: %s%s%s\n",success?"opened":"open failed",
+                host,success?"":": ",success?"":strerror(error));
+}
+
 uint32_t bl_k32_GetCurrentDirectoryA_c(uint32_t len, uint32_t buf)
 {
     uint32_t n = (uint32_t)strlen(cur_dir);
@@ -449,7 +476,7 @@ uint32_t bl_k32_GetDriveTypeA_c(uint32_t root)
 
 // --- files ------------------------------------------------------------------
 
-struct file { int fd; int pipe; };
+struct file { int fd; int pipe; int diagnostic; };
 
 #define STD_BASE 0x10000000u  // GetStdHandle values, distinct from table handles
 static uint32_t std_handles[3] = { STD_BASE, STD_BASE + 4, STD_BASE + 8 };
@@ -515,7 +542,9 @@ uint32_t bl_k32_CreateFileA_c(uint32_t name, uint32_t access, uint32_t share, ui
 {
     (void)share, (void)sec, (void)tmpl;
     char host[1024];
-    if (!bl_path_to_host(G(name), host, sizeof host)) {
+    int read_only = disposition == 3 && !(access & 0x40000000u);
+    if (!(read_only ? python_read_path(G(name),host,sizeof host) :
+                     bl_path_to_host(G(name),host,sizeof host))) {
         bl_set_last_error(BL_ERROR_PATH_NOT_FOUND);
         return BL_INVALID_HANDLE;
     }
@@ -548,12 +577,16 @@ uint32_t bl_k32_CreateFileA_c(uint32_t name, uint32_t access, uint32_t share, ui
     }
     int fd = open(host, oflags | O_CLOEXEC, 0644);
     if (fd < 0) {
-        bl_set_last_error(path_error(host, errno));
+        int error=errno;
+        if(read_only) python_file_log(host,0,error);
+        bl_set_last_error(path_error(host, error));
         return BL_INVALID_HANDLE;
     }
+    if (read_only) python_file_log(host,1,0);
     if (!wr) bl_bsp_note_open(host);  // a map: its lights, for the volumetric lighting
     struct file *f = calloc(1, sizeof *f);
     f->fd = fd;
+    f->diagnostic = !strcmp(host,"/dev/null");
     bl_set_last_error(existed && (disposition == 2 || disposition == 4) ? BL_ERROR_ALREADY_EXISTS : 0);
     return bl_handle_new(BL_H_FILE, f);
 }
@@ -584,6 +617,20 @@ uint32_t bl_k32_WriteFile_c(uint32_t h, uint32_t buf, uint32_t n, uint32_t nwrit
     (void)ov;
     int fd = file_fd(h);
     if (fd < 0) { bl_set_last_error(BL_ERROR_INVALID_HANDLE); return 0; }
+    // Keep diagnostics bounded, and do not consume or change the guest pipe.
+    struct file *file = h >= STD_BASE && h < STD_BASE+12 ? NULL : bl_handle_get(h,BL_H_FILE);
+    if (file && (file->pipe || file->diagnostic) && n) {
+        char line[1025]; unsigned len=n<sizeof line-1?n:sizeof line-1;
+        const unsigned char *src=G(buf);
+        for(unsigned i=0;i<len;i++)
+            line[i]=src[i]>=32 && src[i]<127 ? src[i] : src[i]=='\n' ? ' ' : '.';
+        line[len]=0;
+        static unsigned errors;
+        if (getenv("BL_PYTHON_TRACE") ||
+            ((strstr(line,"Traceback") || strstr(line,"Error") || strstr(line,"Exception") ||
+              strstr(line,"error return") || strstr(line,"Python")) && errors++<128))
+            fprintf(stderr,"[guest-output] %s\n",line);
+    }
     uint32_t done = 0;
     while (done < n) {
         ssize_t r = write(fd, (const char *)G(buf) + done, n - done);
@@ -667,6 +714,7 @@ uint32_t bl_k32_DuplicateHandle_c(uint32_t sproc, uint32_t h, uint32_t tproc, ui
     struct file *f = calloc(1, sizeof *f);
     f->fd = nfd;
     f->pipe = src && src->pipe;
+    f->diagnostic = src && src->diagnostic;
     if (out) U32(out) = bl_handle_new(BL_H_FILE, f);
     if (options & 1) bl_k32_CloseHandle_c(h);  // DUPLICATE_CLOSE_SOURCE
     return 1;
@@ -817,7 +865,7 @@ uint32_t bl_k32_FindFirstFileA_c(uint32_t name, uint32_t data)
     // _stat to disagree with CreateFile on iPad.
     if(!strpbrk(win,"*?")){
         struct stat st;
-        if(!bl_path_to_host(win,host,sizeof host)||!strcmp(host,"/dev/null")||stat(host,&st)){
+        if(!python_read_path(win,host,sizeof host)||!strcmp(host,"/dev/null")||stat(host,&st)){
             bl_set_last_error(BL_ERROR_FILE_NOT_FOUND);return BL_INVALID_HANDLE;
         }
         struct find *exact=calloc(1,sizeof *exact);
@@ -1535,6 +1583,17 @@ void bl_win32_init(const char *dir, const char *cmdline)
     install_touch_defaults(cmdline);
 #endif
     repair_combat_bindings(cmdline);
+    char script_dir[1300];
+    static const char *const scripts[]={"Vampire/python","Vampire/python/lib",
+        "Unofficial_Patch/python","Unofficial_Patch/python/lib"};
+    for (unsigned i=0;i<sizeof scripts/sizeof scripts[0];i++) {
+        struct stat st;
+        int n=snprintf(script_dir,sizeof script_dir,"%s/%s",game_dir,scripts[i]);
+        int present=n>0 && (size_t)n<sizeof script_dir &&
+            bl_resolve_path_case(script_dir,strlen(game_dir)) && !stat(script_dir,&st) && S_ISDIR(st.st_mode);
+        fprintf(stderr,"[python] %s: %s\n",scripts[i],present?"present":"absent");
+    }
+
     char buf[1024];
     snprintf(buf, sizeof buf, "\"%s\\vampire.exe\"%s%s", BL_WIN_ROOT, cmdline && *cmdline ? " " : "",
              cmdline ? cmdline : "");
@@ -1576,7 +1635,7 @@ uint32_t bl_k32_GetFileAttributesA_c(uint32_t name)
 {
     char host[1024];
     struct stat st;
-    if (!bl_path_to_host(G(name), host, sizeof host) || stat(host, &st)) {
+    if (!python_read_path(G(name), host, sizeof host) || stat(host, &st)) {
         bl_set_last_error(BL_ERROR_FILE_NOT_FOUND);
         return 0xffffffffu;  // INVALID_FILE_ATTRIBUTES
     }

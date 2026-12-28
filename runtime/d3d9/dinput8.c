@@ -62,6 +62,10 @@ static void push(int kind, uint32_t ofs, uint32_t data)
         return;
     }
     struct queue *q = &queues[kind];
+    // The immediate mouse axes remain accurate. Do not let a burst of buffered
+    // motion fill every slot before a button-down/up event arrives.
+    if (kind==KIND_MOUSE && (ofs==DIMOFS_X || ofs==DIMOFS_Y) &&
+        q->count>=QUEUE-32) { q->overflow=1; return; }
     if (q->count == QUEUE) {
         q->overflow = 1;
         return;

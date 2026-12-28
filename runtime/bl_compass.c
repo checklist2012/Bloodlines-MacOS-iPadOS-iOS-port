@@ -29,7 +29,9 @@
 #include "compass_py.h"  // the Python above, made by tools/build_runtime.sh
 
 extern char vampire_python21_PyRun__SimpleString[], vampire_python21_PyImport__AddModule[],
-    vampire_python21_PyObject__GetAttrString[], vampire_python21_PyString__AsString[], vampire_python21_PyErr__Clear[];
+    vampire_python21_PyModule__GetDict[], vampire_python21_PyDict__GetItemString[],
+    vampire_python21_PyString__AsString[], vampire_python21_PyErr__Clear[],
+    vampire_python21_Py__IsInitialized[], vampire_python21_PyErr__Occurred[];
 
 // --- what the strip shows: the quests' places, from the game's Python ---
 
@@ -272,31 +274,36 @@ static uint32_t py(void *cpu, const char *fn, int n, const uint32_t *a)
 }
 
 // Runs one Python statement (in __main__), from a guest copy.
-static void py_run(void *cpu, const char *src)
+static int py_run(void *cpu, const char *src)
 {
     static uint32_t buf, cap;
     uint32_t n = (uint32_t)strlen(src) + 1;
     if (n > cap) {
         if (buf) bl_guest_free(buf);
         buf = bl_guest_malloc(cap = n + 256);
-        if (!buf) return (void)(cap = 0);
+        if (!buf) { cap = 0; return -1; }
     }
     memcpy(bl_g2h(buf), src, n);
-    py(cpu, vampire_python21_PyRun__SimpleString, 1, &buf);
+    return (int32_t)py(cpu, vampire_python21_PyRun__SimpleString, 1, &buf);
 }
 
 static void ask_python(void)
 {
     void *cpu = bl_thread_cpu;
     if (!cpu || cur < 0) return;
+    // Never enter an uninitialised interpreter, or replace a game-owned exception.
+    if (!py(cpu,vampire_python21_Py__IsInitialized,0,NULL) ||
+         py(cpu,vampire_python21_PyErr__Occurred,0,NULL)) return;
     static uint32_t main_name, out_name;
     if (!main_name) main_name = bl_guest_strdup("__main__"), out_name = bl_guest_strdup("_blc_out");
     char call[160];
     snprintf(call, sizeof call, "try:\n    _blc_tick('%s')\nexcept NameError:\n    _blc_out = '?'\nexcept:\n    _blc_out = ''\n", maps[cur].name);
-    py_run(cpu, call);
+    if (py_run(cpu, call) < 0) { quests[0]=0; return; }
     uint32_t mod = py(cpu, vampire_python21_PyImport__AddModule, 1, &main_name);
-    uint32_t a[2] = {mod, out_name};
-    uint32_t s = mod ? py(cpu, vampire_python21_PyObject__GetAttrString, 2, a) : 0;
+    uint32_t dict=mod ? py(cpu,vampire_python21_PyModule__GetDict,1,&mod) : 0;
+    uint32_t a[2] = {dict, out_name};
+    // Both dictionary APIs return borrowed references; no manual refcount edits.
+    uint32_t s = dict ? py(cpu, vampire_python21_PyDict__GetItemString, 2, a) : 0;
     if (!s) {
         py(cpu, vampire_python21_PyErr__Clear, 0, NULL);
         quests[0] = 0;
@@ -305,11 +312,10 @@ static void ask_python(void)
     uint32_t text = py(cpu, vampire_python21_PyString__AsString, 1, &s);
     snprintf(quests, sizeof quests, "%s", text ? (const char *)bl_g2h(text) : "");
     if (!text) py(cpu, vampire_python21_PyErr__Clear, 0, NULL);
-    (*(int32_t *)bl_g2h(s))--;  // GetAttrString's reference (__main__ keeps its own)
     if (!strcmp(quests, "?") && given < 3) {  // __main__ is new (the game started or loaded): give it the compass
         given++;
-        py_run(cpu, compass_py);
-        fprintf(stderr, "[compass] quest tables given to the game's Python\n");
+        int status=py_run(cpu, compass_py);
+        fprintf(stderr, "[compass] quest table setup: %s\n",status<0?"failed":"OK");
         quests[0] = 0;
     }
 }

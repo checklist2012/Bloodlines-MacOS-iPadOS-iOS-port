@@ -475,8 +475,8 @@ static NSString *find_game_root(NSString *docs) {
     setenv("BL_PACING","0",1);setenv("BL_ANISO","1",1);
     NSString *traceFile=[docs stringByAppendingPathComponent:@"verbose-log.txt"];
     BOOL verbose=[[NSFileManager defaultManager] fileExistsAtPath:traceFile];
-    if(verbose){setenv("BL_HEAP_TRACE","1",1);setenv("BL_THREAD_TRACE","1",1);}
-    else {unsetenv("BL_HEAP_TRACE");unsetenv("BL_THREAD_TRACE");}
+    if(verbose){setenv("BL_HEAP_TRACE","1",1);setenv("BL_THREAD_TRACE","1",1);setenv("BL_PYTHON_TRACE","1",1);}
+    else {unsetenv("BL_HEAP_TRACE");unsetenv("BL_THREAD_TRACE");unsetenv("BL_PYTHON_TRACE");}
     setenv("BL_LOADER_TRACE","1",1);
     setenv("BL_LONG_WAIT_TRACE","1",1);setenv("BL_TAA","0",1);
     setenv("BL_IOS_CONSOLE",_console.on?"1":"0",1);setenv("BL_FPS_MAX",_fps.selectedSegmentIndex==0?"30":"60",1);setenv("BL_UPSCALER","none",1);setenv("BL_UPSCALER_QUALITY","native",1);
