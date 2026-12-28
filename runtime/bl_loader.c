@@ -131,6 +131,10 @@ uint32_t bl_k32_GetModuleFileNameA_c(uint32_t h, uint32_t buf, uint32_t size)
         return 0;
     }
     snprintf(path, sizeof path, "%s\\%s", BL_WIN_ROOT, m ? m->name : "vampire.exe");
+    // The DLL is statically linked in the port, but its Windows install location
+    // remains Bin. Python's getpath code uses the virtual filename.
+    if (m && !strcasecmp(m->name,"vampire_python21.dll"))
+        snprintf(path,sizeof path,"%s\\Bin\\%s",BL_WIN_ROOT,m->name);
     uint32_t n = (uint32_t)strlen(path);
     if (!size) return 0;
     uint32_t c = n < size ? n : size - 1;

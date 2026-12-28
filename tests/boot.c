@@ -14,6 +14,7 @@
 // Headless: window, Direct3D, input and sound imports are stubs or traps here.
 #include <stdio.h>
 #include <sys/stat.h>
+#include "bl_game_root.h"
 
 #include "bl_win32.h"
 
@@ -26,10 +27,10 @@ int main(int argc, char **argv)
         return 2;
     }
     const char *cmdline = argc > 2 ? argv[2] : "-window";
-    char up[4096];
-    struct stat st;
-    snprintf(up, sizeof up, "%s/Unofficial_Patch", argv[1]);
-    if (argc <= 2 && stat(up, &st) == 0 && S_ISDIR(st.st_mode)) cmdline = "-game Unofficial_Patch -window";
+    int up=bl_game_up_status(argv[1]);
+    fprintf(stderr,"[boot] Unofficial Patch: %s\n",up>0?"detected":up<0?"incomplete folder":"not installed");
+    if (argc <= 2 && up>0) cmdline = "-game Unofficial_Patch -window";
+    fprintf(stderr,"[boot] command line: %s\n",cmdline);
     setvbuf(stdout, NULL, _IONBF, 0);
     bl_vm_init();
     void *cpu = bl_cpu_new(1u << 20);
