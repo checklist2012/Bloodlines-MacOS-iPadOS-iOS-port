@@ -38,6 +38,40 @@ struct event { uint32_t ofs, data, time; };
 static struct queue { struct event e[QUEUE]; uint32_t head, count, seq; int overflow; } queues[3];
 static uint32_t clock_ms;
 static int acquired[3];
+static int game_mouse = -1, inventory_open, mouse_look = 1;
+
+void bl_input_mouse_look(int enabled)
+{
+    enabled = !!enabled;
+    if (mouse_look == enabled) return;
+    mouse_look = enabled;
+    mouse_dx = mouse_dy = mouse_dz = 0;
+    memset(button_pending, 0, sizeof button_pending);
+    queues[KIND_MOUSE].head = queues[KIND_MOUSE].count = 0;
+    queues[KIND_MOUSE].overflow = 0;
+}
+
+void bl_input_game_mouse(int active)
+{
+    game_mouse = !!active;
+    if (!active) bl_input_mouse_look(0);
+}
+
+void bl_input_inventory(int open)
+{
+    inventory_open = !!open;
+    if (open) bl_input_mouse_look(0);
+}
+
+int bl_input_mouse_look_active(void) { return mouse_look && !inventory_open && game_mouse != 0; }
+
+int bl_input_capture_allowed(int hidden, int exclusive)
+{
+    // Acquisition can remain exclusive after inventory opens. Prefer the
+    // client's actual activation state, and never capture in inventory.
+    return !inventory_open && (game_mouse < 0 ? hidden : game_mouse && (hidden || exclusive));
+}
+
 static uint32_t coop_flags[3];
 static const char *const kind_name[3] = {"?", "keyboard", "mouse"};
 
@@ -87,7 +121,7 @@ void bl_input_key(int dik, int down)
 // applied all at once when play resumes.
 void bl_input_mouse_move(int dx, int dy)
 {
-    if (!acquired[KIND_MOUSE]) return;
+    if (!acquired[KIND_MOUSE] || !bl_input_mouse_look_active()) return;
     mouse_dx += dx, mouse_dy += dy;
     if (dx) push(KIND_MOUSE, DIMOFS_X, (uint32_t)dx);
     if (dy) push(KIND_MOUSE, DIMOFS_Y, (uint32_t)dy);
@@ -117,6 +151,14 @@ void bl_input_mouse_button(int button, int down)
     push(KIND_MOUSE, DIMOFS_BUTTON0 + (uint32_t)button, down ? 0x80 : 0);
 }
 
+void bl_input_release_focus(void)
+{
+    memset(keys,0,sizeof keys);memset(buttons,0,sizeof buttons);
+    for (size_t i = 0; i < sizeof mouse_vk / sizeof mouse_vk[0]; i++) bl_input_vk(mouse_vk[i], 0);
+    mouse_dx=mouse_dy=mouse_dz=0;
+    memset(button_pending,0,sizeof button_pending);
+    for(unsigned i=0;i<3;i++){queues[i].head=queues[i].count=0;queues[i].overflow=0;}
+}
 void bl_input_tick(uint32_t ms) { clock_ms = ms; }
 
 // --- IDirectInput8A ------------------------------------------------------------

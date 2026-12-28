@@ -114,6 +114,10 @@ uint32_t bl_IDirectInputDevice8A_Unacquire_c(uint32_t self);
 uint32_t bl_IDirectInputDevice8A_GetDeviceState_c(uint32_t self, uint32_t size, uint32_t data);
 uint32_t bl_IDirectInputDevice8A_GetDeviceData_c(uint32_t self,uint32_t size,uint32_t out,uint32_t inout,uint32_t flags);
 void bl_input_mouse_move(int dx, int dy);
+void bl_input_mouse_look(int enabled);
+void bl_input_game_mouse(int active);
+void bl_input_inventory(int open);
+int bl_input_capture_allowed(int hidden, int exclusive);
 void bl_input_mouse_button(int button, int down);
 uint32_t bl_u32_GetKeyState_c(uint32_t key);
 
@@ -445,6 +449,17 @@ static void mouse(void)
     bl_input_mouse_move(7, 3);
     bl_IDirectInputDevice8A_GetDeviceState_c(mouse_dev, 16, state);
     check(axes[0] == 7 && axes[1] == 3, "dinput: motion while acquired is read");
+    bl_input_game_mouse(1);
+    bl_input_mouse_look(1);
+    bl_input_mouse_move(99, -99);
+    bl_input_inventory(1);
+    check(!bl_input_capture_allowed(1,1), "dinput: inventory overrides exclusive and hidden");
+    bl_input_mouse_move(1000, -1000);
+    bl_IDirectInputDevice8A_GetDeviceState_c(mouse_dev, 16, state);
+    check(axes[0] == 0 && axes[1] == 0, "dinput: inventory discards stale and new look");
+    bl_input_inventory(0);
+    check(bl_input_capture_allowed(1,1), "dinput: capture can resume after inventory");
+    bl_input_mouse_look(1);
     bl_input_mouse_move(9, 9);
     bl_IDirectInputDevice8A_Unacquire_c(mouse_dev);
     bl_IDirectInputDevice8A_Acquire_c(mouse_dev);

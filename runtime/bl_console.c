@@ -19,6 +19,8 @@
 #include <strings.h>
 
 #include "bl_vm.h"
+#include "bl_input.h"
+#include "bl_cocoa.h"
 #include "llasm_cpu.h"
 
 extern char engine_ShowConsoleOrig[], engine_ClientCmdOrig[], engine_HideGameUI[], GameUI_FrameVisibleOrig[],
@@ -75,6 +77,73 @@ static int combat_eligible(void)
     return combat_ready && combat_capture && combat_world && combat_enabled() &&
            !bl_dialog_active() && bl_dialog_focus() <= 0;
 }
+int bl_combat_gameplay_active(void)
+{
+    return combat_capture && combat_world && !bl_dialog_active() && bl_dialog_focus() <= 0;
+}
+
+extern char client_MouseActivateOrig[], client_MouseDeactivateOrig[],
+    client_InventoryOpenOrig[], client_InventoryCloseOrig[],
+    client_MouseAccumulateOrig[], client_MouseApplyOrig[], client_InventorySectionCount[];
+
+void bl_client_MouseActivate(_cpu *cpu)
+{
+    uint32_t self = ecx;
+    bl_call_guest(cpu, bl_h2g(client_MouseActivateOrig), BL_THISCALL, self, 0, NULL);
+    bl_input_game_mouse(u32_at(self + 0x28) != 0);
+}
+
+void bl_client_MouseDeactivate(_cpu *cpu)
+{
+    uint32_t self = ecx;
+    bl_input_game_mouse(0);
+    bl_combat_capture(0);
+    bl_call_guest(cpu, bl_h2g(client_MouseDeactivateOrig), BL_THISCALL, self, 0, NULL);
+}
+
+static void clear_client_mouse(uint32_t self)
+{
+    *(uint32_t *)bl_g2h(self + 0x54) = 0;
+    *(uint32_t *)bl_g2h(self + 0x58) = 0;
+}
+
+void bl_client_MouseAccumulate(_cpu *cpu)
+{
+    uint32_t self = ecx;
+    if (!bl_input_mouse_look_active()) { clear_client_mouse(self); return; }
+    bl_call_guest(cpu, bl_h2g(client_MouseAccumulateOrig), BL_THISCALL, self, 0, NULL);
+}
+
+void bl_client_MouseApply(_cpu *cpu)
+{
+    uint32_t self = ecx, arg = u32_at(esp + 4);
+    // Absolute cursor motion belongs to the inventory, not the player camera.
+    if (!bl_input_mouse_look_active()) { clear_client_mouse(self); return; }
+    bl_call_guest(cpu, bl_h2g(client_MouseApplyOrig), BL_THISCALL, self, 1, &arg);
+}
+
+void bl_client_InventoryOpen(_cpu *cpu)
+{
+    uint32_t self = ecx, arg = u32_at(esp + 4);
+    bl_input_inventory(1);
+    bl_combat_capture(0);
+    bl_call_guest(cpu, bl_h2g(client_InventoryOpenOrig), BL_THISCALL, self, 1, &arg);
+    int open = *(const uint8_t *)bl_g2h(self + 0x4d8);
+    bl_input_inventory(open);
+    static unsigned reports;
+    if (open && reports++ < 12) {
+        uint32_t sections = bl_call_guest(cpu, bl_h2g(client_InventorySectionCount), BL_CDECL, 0, 0, NULL);
+        fprintf(stderr, "[inventory] client opened; sections=%u\n", sections);
+    }
+}
+
+void bl_client_InventoryClose(_cpu *cpu)
+{
+    uint32_t self = ecx;
+    bl_call_guest(cpu, bl_h2g(client_InventoryCloseOrig), BL_THISCALL, self, 0, NULL);
+    bl_input_inventory(0);
+}
+
 static int recovery_eligible(void)
 {
     return recovery_enabled() && combat_capture && combat_world &&
@@ -260,10 +329,25 @@ static void python_probe(_cpu *cpu)
     fprintf(stderr,"[python] modules __main__=%u vampire=%u; globals FindPlayer=%u G=%u ccmd=%u\n",
             main!=0,vampire!=0,find,glob,ccmd);
 }
+static int quit_requested;
+void bl_request_game_quit(void) { if (!quit_requested) quit_requested = 1; }
+
 void bl_combat_flush(void)
 {
     if (!bl_thread_cpu) return;
     _cpu *cpu = bl_thread_cpu;
+    if (quit_requested == 1) {
+        uint32_t globals = ui_globals(cpu), ec = globals ? u32_at(globals) : 0;
+        if (ec) {
+            static uint32_t quit_cmd;
+            uint32_t arg = guest_str(&quit_cmd, "quit");
+            quit_requested = 2;
+            fprintf(stderr, "[macos] requesting orderly engine shutdown\n");
+            bl_call_guest(cpu, bl_h2g(engine_ClientCmdOrig), BL_THISCALL, ec, 1, &arg);
+        }
+        return;
+    }
+    if (quit_requested) return;
     python_probe(cpu);
     if (!combat[0].count && !combat[1].count && !combat[0].sent && !combat[1].sent) return;
     int eligible = combat_eligible();

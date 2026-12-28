@@ -5,6 +5,9 @@
 // for one replaced instruction, so a replaced call also takes its callee's stack
 // arguments off (thiscall) and leaves its answer in eax.
 #include <math.h>
+#include <stdio.h>
+#include "bl_inventory_recovery.h"
+#include "bl_cocoa.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +26,118 @@ static uint32_t this_call(_cpu *cpu, const char *fn, uint32_t self, int n, const
 }
 
 static uint32_t u32_at(uint32_t guest) { return *(const uint32_t *)bl_g2h(guest); }
+
+// A server-side compatibility recovery, only after the actual local player
+// is alive and has received stable gameplay input. It uses the engine's own
+// item creation, pickup and equip methods, not fake client inventory entries.
+extern char vampire_InventoryThinkOrig[], vampire_InventoryPlacedOrig[],
+    vampire_InventorySectionCount[];
+static uint32_t inventory_player;
+static unsigned inventory_ticks;
+static int inventory_checked;
+
+static uint32_t inventory_name(_cpu *cpu, uint32_t player, uint32_t name)
+{
+    return this_call(cpu, vampire_OwnsThisType, player, 2, (uint32_t[]){name, 0});
+}
+
+static void inventory_recover(_cpu *cpu, uint32_t player)
+{
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char *opt = getenv("BL_INVENTORY_RECOVERY");
+        enabled = !opt || strcmp(opt, "0");
+    }
+    if (!enabled) return;
+    if (inventory_player != player) {
+        inventory_player = player;
+        inventory_ticks = 0;
+        inventory_checked = 0;
+    }
+    if (inventory_checked || !bl_combat_gameplay_active() ||
+        !player || (int32_t)u32_at(player + 0x210) <= 0) return;
+    if (++inventory_ticks < 30) return;
+
+    // LocalPlayer is the owning entity; its character pointer is at +0xa8.
+    uint32_t local = bl_call_guest(cpu, bl_h2g(vampire_LocalPlayer), BL_CDECL, 0, 0, NULL);
+    if (!local || (local != player && u32_at(local + 0xa8) != player)) {
+        inventory_ticks = 0;
+        return;
+    }
+    inventory_checked = 1;
+
+    unsigned owned = 0, other = 0, total = 0;
+    int alternative = 0;
+    for (uint32_t i = 0; i < 224; ++i) {
+        uint32_t w = this_call(cpu, vampire_GetWeapon, player, 1, &i);
+        if (!w) continue;
+        ++total;
+        uint32_t gp = u32_at(w + 0x11c);
+        if (!gp) { ++other; continue; }
+        const char *name = bl_g2h(gp);
+        int matched = 0;
+        for (int j = 0; j < BL_KIT_COUNT; ++j)
+            if (!strcasecmp(name, bl_basic_kit[j])) {
+                owned |= 1u << j;
+                matched = 1;
+                break;
+            }
+        if (!strcasecmp(name, "item_w_claws") ||
+            !strcasecmp(name, "item_w_claws_protean4") ||
+            !strcasecmp(name, "item_w_claws_protean5")) alternative = 1;
+        if (!matched) ++other;
+    }
+    uint32_t sections = bl_call_guest(cpu, bl_h2g(vampire_InventorySectionCount), BL_CDECL, 0, 0, NULL);
+    unsigned mask = bl_inventory_repair_mask(owned, other, alternative);
+    fprintf(stderr, "[inventory] server slots=%u kit=%02x sections=%u repair=%02x\n",
+            total, owned, sections, mask);
+    if (!mask) return;
+    if (!sections || sections > 256) {
+        fprintf(stderr, "[inventory] item definitions unavailable; not spawning items (check vdata/system/items.txt and packs)\n");
+        return;
+    }
+
+    static uint32_t names[BL_KIT_COUNT];
+    uint32_t vt = u32_at(player);
+    uint32_t give = u32_at(vt + 459 * 4), wield = u32_at(vt + 457 * 4);
+    if (!give || !wield) return;
+    static const unsigned order[] = {BL_UNARMED, BL_WALLET, BL_KEYRING, BL_CLOTHES, BL_FISTS};
+    for (unsigned k = 0; k < BL_KIT_COUNT; ++k) {
+        unsigned j = order[k];
+        if (!(mask & (1u << j))) continue;
+        if (!names[j]) names[j] = bl_guest_strdup(bl_basic_kit[j]);
+        if (inventory_name(cpu, player, names[j])) continue;
+        uint32_t args[] = {names[j], 0};
+        uint32_t result = bl_call_guest(cpu, give, BL_THISCALL, player, 2, args);
+        uint32_t has = inventory_name(cpu, player, names[j]);
+        fprintf(stderr, "[inventory] give %s entity=%08x owned=%u\n",
+                bl_basic_kit[j], result, has != 0);
+    }
+    // Only equip the recovered fists if the player now owns them and still
+    // has no active weapon, or if the whole inventory was missing.
+    if ((mask & 1u) && names[BL_FISTS] && inventory_name(cpu, player, names[BL_FISTS]) &&
+        (!total || !this_call(cpu, vampire_GetActiveWeapon, player, 0, NULL))) {
+        uint32_t args[] = {names[BL_FISTS], 0};
+        bl_call_guest(cpu, wield, BL_THISCALL, player, 2, args);
+        fprintf(stderr, "[inventory] requested native fists equip\n");
+    }
+}
+
+void bl_vampire_InventoryPlaced(_cpu *cpu)
+{
+    uint32_t self = ecx;
+    inventory_player = self;
+    inventory_ticks = 0;
+    inventory_checked = 0;
+    bl_call_guest(cpu, bl_h2g(vampire_InventoryPlacedOrig), BL_THISCALL, self, 0, NULL);
+}
+
+void bl_vampire_InventoryThink(_cpu *cpu)
+{
+    uint32_t self = ecx;
+    inventory_recover(cpu, self);
+    bl_call_guest(cpu, bl_h2g(vampire_InventoryThinkOrig), BL_THISCALL, self, 0, NULL);
+}
 
 // CBaseCombatWeapon::IsStackable (vtable +0x5CC): the item's is_stackable in vdata/items.
 static int stackable(_cpu *cpu, uint32_t weapon)

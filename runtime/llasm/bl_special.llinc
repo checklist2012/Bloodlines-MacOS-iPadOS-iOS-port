@@ -89,3 +89,12 @@ funcv bl_options_KeyCapture $
 funcv bl_vgui_VideoApply $
 funcv bl_vgui_VideoCurrent $
 funcv bl_vgui_VideoNote $
+
+funcv bl_client_MouseActivate $
+funcv bl_client_MouseDeactivate $
+funcv bl_client_InventoryOpen $
+funcv bl_client_InventoryClose $
+funcv bl_vampire_InventoryThink $
+funcv bl_vampire_InventoryPlaced $
+funcv bl_client_MouseAccumulate $
+funcv bl_client_MouseApply $
