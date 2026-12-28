@@ -17,6 +17,15 @@ int main(void) {
     assert(bl_python_base_fallback(root,path,sizeof path));
     assert(!strncasecmp(path+strlen(root),"/Vampire/Python/lib/Helper.py",strlen("/Vampire/Python/lib/Helper.py")));
     file("Unofficial_Patch/python/lib/helper.py");
+    set("Vampire/Python/lib/Helper.py");
+    assert(bl_python_mod_prefer(root,path,sizeof path));
+    assert(strstr(path,"/Unofficial_Patch/python/lib/helper.py"));
+    set("Vampire/Python/lib/Helper.pyc");
+    assert(bl_python_mod_prefer(root,path,sizeof path));
+    assert(strstr(path,"/Unofficial_Patch/python/lib/Helper.pyc"));
+    set("Vampire/Python/lib/cache.pyc");
+    assert(!bl_python_mod_prefer(root,path,sizeof path));
+    set("Unofficial_Patch/python/lib/helper.py");
     assert(!bl_python_base_fallback(root,path,sizeof path));
     remove_file("Unofficial_Patch/python/lib/helper.py");
     file("Unofficial_Patch/python/lib/helper.pyc");

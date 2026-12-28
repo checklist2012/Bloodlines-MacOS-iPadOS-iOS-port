@@ -111,8 +111,7 @@ void bl_input_key(int dik, int down)
 {
     if (dik <= 0 || dik > 255) return;
     keys[dik] = down ? 0x80 : 0;
-    static unsigned feed_log;
-    if (dik == 0x21 && (feed_log++ < 16 || bl_input_trace()))
+    if (dik == 0x21 && bl_input_trace())
         fprintf(stderr,"[input] Feed key F %s (acquired=%d)\n", down?"down":"up",acquired[KIND_KEYBOARD]);
     push(KIND_KEYBOARD, (uint32_t)dik, down ? 0x80 : 0);
 }
@@ -143,8 +142,7 @@ void bl_input_mouse_button(int button, int down)
     if (down && !buttons[button] && acquired[KIND_MOUSE])
         button_pending[button] = 0x80;
     buttons[button] = down ? 0x80 : 0;
-    static unsigned click_log;
-    if (button < 2 && (click_log++ < 32 || bl_input_trace()))
+    if (button < 2 && bl_input_trace())
         fprintf(stderr,"[input] mouse button %d %s (acquired=%d)\n",button,down?"down":"up",acquired[KIND_MOUSE]);
     if ((unsigned)button < sizeof mouse_vk / sizeof mouse_vk[0])
         bl_input_vk(mouse_vk[button], down);

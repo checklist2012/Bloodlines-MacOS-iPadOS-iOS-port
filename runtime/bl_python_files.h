@@ -16,6 +16,39 @@ static inline int bl_python_path(const char *root, const char *path)
     return !strncasecmp(slash,"/python",7) && (slash[7]=='/' || !slash[7]);
 }
 
+// The active mod takes precedence for loose Python imports, even when the
+// original executable asks the CRT to open a path under Vampire/python.
+// A base cached file must not hide a newer mod source file. Do not modify
+// files, synthesize scripts, or redirect unrelated resources.
+static inline int bl_python_mod_prefer(const char *root, char *path, size_t cap)
+{
+    if (!bl_python_path(root,path)) return 0;
+    const char *rel=path+strlen(root);
+    static const char prefix[]="/Vampire/python/";
+    if (strncasecmp(rel,prefix,sizeof prefix-1)) return 0;
+    size_t len=strlen(path);
+    int source=len>=3 && !strcasecmp(path+len-3,".py");
+    int cached=len>=4 && (!strcasecmp(path+len-4,".pyc") || !strcasecmp(path+len-4,".pyo"));
+    if (!source && !cached) return 0;
+    char mod[4096];
+    int n=snprintf(mod,sizeof mod,"%s/Unofficial_Patch/python/%s",root,rel+sizeof prefix-1);
+    if(n<0 || (size_t)n>=sizeof mod || (size_t)n>=cap || !bl_resolve_path_case(mod,strlen(root))) return 0;
+    struct stat st;
+    if (!lstat(mod,&st)) {
+        if (!S_ISREG(st.st_mode)) return 0;
+    } else {
+        if (errno!=ENOENT || !cached) return 0;
+        // Redirect the cache probe to its absent UP counterpart so Python
+        // imports the UP source instead of stale base bytecode.
+        char source_path[4096];
+        memcpy(source_path,mod,(size_t)n+1);
+        source_path[n-1]=0;
+        if (!bl_resolve_path_case(source_path,strlen(root)) || stat(source_path,&st) || !S_ISREG(st.st_mode)) return 0;
+    }
+    memcpy(path,mod,(size_t)n+1);
+    return 1;
+}
+
 // Return 1 only when a missing UP path is replaced with an existing base path.
 // Caller has already applied the generic case-insensitive Windows resolver.
 static inline int bl_python_base_fallback(const char *root, char *path, size_t cap)

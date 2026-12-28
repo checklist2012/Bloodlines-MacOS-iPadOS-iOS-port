@@ -21,13 +21,17 @@ static inline uint32_t bl_recovery_sample(struct bl_recovery_button *b, uint32_t
     int want = b->held || b->pending;
     b->pending = 0;
     if (want) {
-        if (!(bits & press)) {
-            bits |= press;
-            b->forwarded = 1;
-        }
+        // Preserve the native press, but remember it too: a release may be
+        // lost by a trackpad tap or consumed before the next command tick.
+        bits = (bits | press) & ~release;
+        b->forwarded = 1;
     } else if (b->forwarded) {
-        if (!(bits & press)) bits |= release & ~blocked;
-        b->forwarded = 0;
+        // The native input can report one last press on the release tick.
+        // Wait until that press is gone before closing the delivered edge.
+        if (!(bits & press)) {
+            bits |= release & ~blocked;
+            b->forwarded = 0;
+        }
     }
     return bits;
 }

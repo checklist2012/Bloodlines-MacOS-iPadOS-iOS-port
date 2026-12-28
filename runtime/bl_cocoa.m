@@ -14,6 +14,7 @@ uint32_t bl_u32_PostMessageA_c(uint32_t h, uint32_t msg, uint32_t wp, uint32_t l
 // bl_window.c: the cursor in client coordinates of the main window.
 void bl_window_set_cursor(uint32_t h, int32_t x, int32_t y);
 void bl_window_move_cursor(int32_t dx, int32_t dy);
+void bl_window_center_cursor(void);
 void bl_window_get_cursor(uint32_t h, int32_t *x, int32_t *y);
 int bl_window_cursor_hidden(void);
 
@@ -69,6 +70,7 @@ static NSWindow *window;
 static CAMetalLayer *metal_layer;
 static uint32_t game_hwnd, client_w = 1024, client_h = 768;
 static int captured, mouse_buttons, closing;
+static double fx, fy, rx, ry;
 static int buttons_down;          // the game's buttons 0-7 it saw go down (bit n)
 static uint8_t mac_down[128];     // keys the game saw go down, by Mac key code
 static NSEventModifierFlags mod_flags;  // the modifiers as last seen (modifiers)
@@ -318,9 +320,10 @@ void bl_cocoa_capture_mouse(int on)
     bl_combat_capture(on);
     if (!window || on == captured) return;
     captured = on;
+    fx = fy = rx = ry = 0;
     if (bl_input_trace()) fprintf(stderr, "[input] mouse %s\n", on ? "captured" : "released");
     if (on) {
-        bl_window_set_cursor(game_hwnd, (int32_t)client_w / 2, (int32_t)client_h / 2);
+        bl_window_center_cursor();
         // Park the real pointer in the middle of the window so clicks land on it.
         NSRect r = [window convertRectToScreen:window.contentView.frame];
         CGFloat top = NSMaxY(NSScreen.screens[0].frame);
@@ -544,7 +547,6 @@ static void mouse(NSEvent *e)
         // The pointer is frozen: the cursor only moves by the motion deltas (whole pixels,
         // the remainder carried to the next event). With a GCMouse those come unaccelerated
         // from bl_gamecontroller.m instead.
-        static double fx, fy;
         if (moved && !raw) {
             fx += e.deltaX, fy += e.deltaY;
             int32_t dx = (int32_t)fx, dy = (int32_t)fy;
@@ -566,7 +568,11 @@ static void mouse(NSEvent *e)
     case NSEventTypeOtherMouseDragged: {
         if (raw) break;
         // DirectInput reports raw counts; keep the fraction so slow motion is not lost.
-        static double rx, ry;
+        if (!captured || !bl_input_mouse_look_active()) {
+            rx = ry = 0;
+            bl_u32_PostMessageA_c(game_hwnd, WM_MOUSEMOVE, mouse_wparam(), lp);
+            break;
+        }
         rx += e.deltaX, ry += e.deltaY;
         int dx = (int)rx, dy = (int)ry;
         rx -= dx, ry -= dy;

@@ -15,6 +15,7 @@ mkdir -p "$OUT"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/fonts"
 cp "$BOOT" "$APP/Contents/MacOS/boot"
+{ git -C "$HERE" rev-parse --short HEAD 2>/dev/null || printf "unknown\n"; } > "$APP/Contents/Resources/build-id.txt"
 cp "$HERE/assets/fonts/"* "$APP/Contents/Resources/fonts/"
 # Optional, locally generated assets stay in the standard signed resource directory.
 for name in hires textures; do
@@ -55,7 +56,9 @@ fi
 export BL_WINDOW="${BL_WINDOW:-1}"
 export BL_BUNDLE_RESOURCES="$BIN/../Resources"
 cd "$BIN"
-exec "$BIN/boot" "$GAME" >"$DATA/vamplog.txt" 2>&1
+exec >"$DATA/vamplog.txt" 2>&1
+printf "[launcher] bundle: %s | build: %s\n" "$BIN/../.." "$(cat "$BIN/../Resources/build-id.txt")"
+exec "$BIN/boot" "$GAME"
 LAUNCH
 chmod +x "$APP/Contents/MacOS/Bloodlines"
 TMP="$(mktemp -d)"
