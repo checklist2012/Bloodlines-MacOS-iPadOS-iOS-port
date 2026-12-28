@@ -347,6 +347,7 @@ static void key(uint16_t mac, int down, int repeat, NSString *chars)
     uint8_t dik = keymap[i].dik, vk = keymap[i].vk;
     int alt = vk == 0x12;
     if (mac < 128) mac_down[mac] = (uint8_t)(down != 0);
+    if (!repeat && dik == 0x21) bl_combat_feed(down);
     if (!repeat) bl_input_key(dik, down);
     bl_input_vk(vk, down);
     if (bl_input_trace() && !repeat) fprintf(stderr, "[input] key mac %u dik %#x vk %#x %s\n", mac, dik, vk, down ? "down" : "up");

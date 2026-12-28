@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include "bl_combat_defaults.h"
 #include "bl_combat_input.h"
+#include "bl_combat_recovery.h"
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -50,36 +51,98 @@ static char level_at_open[128];
 // input layer and dispatched at present, never from a UIKit callback. Only
 // mouse-look gameplay routes here; ordinary UI clicks retain Win32 routing.
 static struct bl_combat_button combat[2];
+static struct bl_recovery_button recovery[3];
+extern char client_CombatBitsOrig[], client_CombatIgnore[];
+static int recovery_enabled(void)
+{
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char *opt = getenv("BL_COMBAT_RECOVERY");
+        enabled = !opt || strcmp(opt, "0");
+    }
+    return enabled;
+}
 static int combat_capture, combat_ready, combat_world;
 int bl_dialog_active(void);
 float bl_dialog_focus(void);
 static int combat_enabled(void)
 {
     const char *opt = getenv("BL_DIRECT_COMBAT");
-    return opt && !strcmp(opt,"1");
+    return !recovery_enabled() && opt && !strcmp(opt,"1");
 }
 static int combat_eligible(void)
 {
     return combat_ready && combat_capture && combat_world && combat_enabled() &&
            !bl_dialog_active() && bl_dialog_focus() <= 0;
 }
+static int recovery_eligible(void)
+{
+    return recovery_enabled() && combat_capture && combat_world &&
+           !bl_dialog_active() && bl_dialog_focus() <= 0;
+}
+
+void bl_combat_feed(int down)
+{
+    bl_recovery_edge(&recovery[2], down, recovery_eligible());
+}
+
+void bl_client_CombatBits(_cpu *cpu)
+{
+    uint32_t self = ecx, reset = *(const uint32_t *)bl_g2h(esp + 4);
+    static uint32_t mask_addr;
+    static unsigned calls, reports;
+    if (!calls++) fprintf(stderr, "[combat] usercmd bridge active\n");
+    int eligible = reset && recovery_eligible();
+    uint32_t blocked = 0;
+    if (eligible) {
+        // The original clears this mask when consuming input, so read it first.
+        if (!mask_addr)
+            mask_addr = bl_call_guest(cpu, bl_h2g(client_CombatIgnore), BL_CDECL, 0, 0, NULL);
+        if (!mask_addr) eligible = 0;
+        else blocked = u32_at(mask_addr);
+    }
+    uint32_t original = bl_call_guest(cpu, bl_h2g(client_CombatBitsOrig), BL_THISCALL, self, 1, &reset);
+    uint32_t bits = original;
+    if (reset) {
+        static const uint32_t press[] = {1, 0x800, 0x400000};
+        static const uint32_t release[] = {0x800000, 0x1000000, 0};
+        int requested = 0;
+        for (int i = 0; i < 3; i++) {
+            requested |= recovery[i].held || recovery[i].pending || recovery[i].forwarded;
+            bits = bl_recovery_sample(&recovery[i], bits, blocked, press[i], release[i], eligible);
+        }
+        if (requested && (reports++ < 48 || getenv("BL_INPUT_TRACE")))
+            fprintf(stderr, "[combat] usercmd original=%08x result=%08x blocked=%08x eligible=%d\n",
+                    original, bits, blocked, eligible);
+    }
+    eax = bits;
+}
+
 void bl_combat_capture(int captured)
 {
     combat_capture = !!captured;
-    if (!combat_capture) for (int i=0;i<2;i++) bl_combat_cancel(&combat[i]);
+    if (!combat_capture) {
+        memset(recovery, 0, sizeof recovery);
+        for (int i=0;i<2;i++) bl_combat_cancel(&combat[i]);
+    }
 }
 void bl_combat_world(int world)
 {
     combat_world = !!world;
-    if (!combat_world) for (int i=0;i<2;i++) bl_combat_cancel(&combat[i]);
+    if (!combat_world) {
+        memset(recovery, 0, sizeof recovery);
+        for (int i=0;i<2;i++) bl_combat_cancel(&combat[i]);
+    }
 }
 void bl_combat_reset(void)
 {
+    memset(recovery, 0, sizeof recovery);
     for(int i=0;i<2;i++) bl_combat_cancel(&combat[i]);
 }
 int bl_combat_route(int button,int down)
 {
     if ((unsigned)button >= 2) return 0;
+    bl_recovery_edge(&recovery[button], down, recovery_eligible());
     int eligible= combat_eligible();
     int routed=bl_combat_edge(&combat[button],down,eligible);
     static unsigned fallback_logged;

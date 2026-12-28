@@ -59,6 +59,9 @@ while :; do
 done
 
 python3 -I "$HERE/tools/append_section_tail.py" "$NAME.pe" .
+if [ "$NAME" = client ]; then
+    python3 -I "$HERE/tools/wrap_client_combat.py" .
+fi
 
 echo "PROGRESS 40 imports $NAME"
 python3 -I "$HERE/tools/gen_extern.py" . "$NAME.llasm" "$NAME" "$NAME.pe"
