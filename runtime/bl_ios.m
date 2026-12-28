@@ -109,6 +109,7 @@ void bl_cocoa_key(uint16_t mac,int down) {
     if(mac>=128 || held[mac]==!!down) return;
     for(unsigned i=0;i<sizeof keys/sizeof keys[0];++i) if(keys[i].mac==mac) {
         uint32_t dik=keys[i].dik,vk=keys[i].vk; held[mac]=!!down;
+        if(dik==0x21) bl_combat_feed(down);
         bl_input_key(dik,down); bl_input_vk(vk,down);
         uint32_t lp=1|((dik&127)<<16)|((dik&128)?1u<<24:0)|(down?0:3u<<30);
         bl_u32_PostMessageA_c(hwnd,down?0x100:0x101,vk,lp);

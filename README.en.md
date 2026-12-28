@@ -114,7 +114,7 @@ Copy your game installation as-is; do not rename directories to lower case or cr
 - For character names, terminals or keypads, select the in-game text field first, then tap **Keys**.
 - First launch installs touch action bindings in the writable config once. Subsequent in-game rebinding is preserved. The runtime skips startup movie playback; this does not remove in-game story cinematics.
 
-At startup the port repairs MOUSE1 / Fire, MOUSE2 / Alt Fire and F / Feed in a local writable config, including read-only files. Original game files are unchanged. After the one-time bootstrap, Gothic settings use normal game input; menu changes are not overwritten until the next launch. On Mac: `BL_REPAIR_COMBAT=0` disables repair, `BL_DIRECT_COMBAT=1` enables experimental direct input, and `BL_INPUT_TRACE=1` enables diagnostics.
+At startup the port repairs MOUSE1 / Fire, MOUSE2 / Alt Fire and F / Feed in a local writable config, including read-only files. Original game files are unchanged. After the one-time bootstrap, Gothic settings use normal game input; menu changes are not overwritten until the next launch. The built-in input recovery also fills missing MOUSE1, MOUSE2 and F action bits in the player command during captured gameplay, while respecting the original input suppression mask. On Mac: `BL_COMBAT_RECOVERY=0` disables this fallback, `BL_REPAIR_COMBAT=0` disables config repair, and `BL_INPUT_TRACE=1` enables extra diagnostics. When updating an older build, retranslate the `client` module.
 
 ## 4. Crash reports and troubleshooting
 

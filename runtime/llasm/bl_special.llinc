@@ -51,6 +51,7 @@ funcv bl_client_BodyOrigin $
 funcv bl_client_BodyBones $
 funcv bl_engine_ShowConsole $
 funcv bl_engine_ClientCmd $
+funcv bl_client_CombatBits $
 funcv bl_GameUI_FrameVisible $
 funcv bl_GameUI_HideUI $
 funcv bl_menu_Layout $
