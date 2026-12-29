@@ -14,6 +14,7 @@
 #include "bl_combat_defaults.h"
 #include "bl_combat_input.h"
 #include "bl_combat_recovery.h"
+#include "bl_discipline_input.h"
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -54,6 +55,8 @@ static char level_at_open[128];
 // mouse-look gameplay routes here; ordinary UI clicks retain Win32 routing.
 static struct bl_combat_button combat[2];
 static struct bl_recovery_button recovery[3];
+static struct bl_discipline_input discipline_input = {0, -1};
+int bl_client_selected_discipline(void *cpu);
 extern char client_CombatBitsOrig[], client_CombatIgnore[];
 static int recovery_enabled(void)
 {
@@ -72,14 +75,14 @@ static int combat_enabled(void)
     const char *opt = getenv("BL_DIRECT_COMBAT");
     return !recovery_enabled() && opt && !strcmp(opt,"1");
 }
-// Optional alternative for a game build that does not activate the last
-// discipline via attack2. Only opt in explicitly; never cast twice.
+// Selected disciplines use the native explicit command by default. When
+// nothing is selected, or this compatibility route is disabled, keep attack2.
 static int discipline_command_mode(void)
 {
     static int enabled = -1;
     if (enabled < 0) {
         const char *opt = getenv("BL_DISCIPLINE_COMMAND");
-        enabled = opt && !strcmp(opt, "1");
+        enabled = !opt || strcmp(opt, "0");
     }
     return enabled;
 }
@@ -191,12 +194,13 @@ void bl_client_CombatBits(_cpu *cpu)
     static unsigned calls, reports;
     if (bl_input_trace() && !calls++) fprintf(stderr, "[combat] usercmd bridge active\n");
     int eligible = reset && recovery_eligible();
+    int discipline_ok = reset && discipline_command_mode() && combat_ready && bl_combat_gameplay_active();
     uint32_t blocked = 0;
-    if (eligible) {
+    if (eligible || discipline_ok) {
         // The original clears this mask when consuming input, so read it first.
         if (!mask_addr)
             mask_addr = bl_call_guest(cpu, bl_h2g(client_CombatIgnore), BL_CDECL, 0, 0, NULL);
-        if (!mask_addr) eligible = 0;
+        if (!mask_addr) eligible = discipline_ok = 0;
         else blocked = u32_at(mask_addr);
     }
     uint32_t original = bl_call_guest(cpu, bl_h2g(client_CombatBitsOrig), BL_THISCALL, self, 1, &reset);
@@ -209,6 +213,13 @@ void bl_client_CombatBits(_cpu *cpu)
             requested |= recovery[i].held || recovery[i].pending || recovery[i].forwarded;
             bits = bl_recovery_sample(&recovery[i], bits, blocked, press[i], release[i], eligible);
         }
+        // Use the accepted command bit, not raw platform clicks. This preserves
+        // custom bindings and suppression by the original game's input mask.
+        int id = -1;
+        int route = discipline_ok && !(blocked & BL_DISCIPLINE_PRESS);
+        if (route && (bits & BL_DISCIPLINE_PRESS) && !discipline_input.held)
+            id = bl_client_selected_discipline(cpu);
+        bits = bl_discipline_sample(&discipline_input, bits, id, route);
         if (requested && bl_input_trace() && (bits != original || reports++ < 16))
             fprintf(stderr, "[combat] usercmd original=%08x result=%08x blocked=%08x eligible=%d\n",
                     original, bits, blocked, eligible);
@@ -223,6 +234,7 @@ void bl_combat_capture(int captured)
     combat_capture = captured;
     if (!combat_capture) {
         memset(recovery, 0, sizeof recovery);
+        bl_discipline_reset(&discipline_input);
         for (int i=0;i<2;i++) bl_combat_cancel(&combat[i]);
     }
 }
@@ -233,20 +245,19 @@ void bl_combat_world(int world)
     combat_world = world;
     if (!combat_world) {
         memset(recovery, 0, sizeof recovery);
+        bl_discipline_reset(&discipline_input);
         for (int i=0;i<2;i++) bl_combat_cancel(&combat[i]);
     }
 }
 void bl_combat_reset(void)
 {
     memset(recovery, 0, sizeof recovery);
+    bl_discipline_reset(&discipline_input);
     for(int i=0;i<2;i++) bl_combat_cancel(&combat[i]);
 }
 int bl_combat_route(int button,int down)
 {
     if ((unsigned)button >= 2) return 0;
-    if (button == 1 && discipline_command_mode() &&
-        bl_combat_edge(&combat[1], down, combat_ready && bl_combat_gameplay_active()))
-        return 1;
     bl_recovery_edge(&recovery[button], down, recovery_eligible());
     int eligible= combat_eligible();
     int routed=bl_combat_edge(&combat[button],down,eligible);
@@ -385,35 +396,39 @@ void bl_combat_flush(void)
     }
     if (quit_requested) return;
     python_probe(cpu);
-    if (!combat[0].count && !combat[1].count && !combat[0].sent && !combat[1].sent) return;
+    int id = discipline_input.pending < 0 ? -1 :
+        bl_discipline_take(&discipline_input, combat_ready && bl_combat_gameplay_active());
+    if (id < 0 && !combat[0].count && !combat[1].count && !combat[0].sent && !combat[1].sent) return;
     int eligible = combat_eligible();
-    int discipline = discipline_command_mode();
-    int right_eligible = discipline ? combat_ready && bl_combat_gameplay_active() : eligible;
-    // Avoid guest work every frame while a button is held normally.
-    if (!combat[0].count && !combat[1].count &&
-        (!combat[0].sent || eligible) && (!combat[1].sent || right_eligible)) return;
+    if (id < 0 && !combat[0].count && !combat[1].count &&
+        (!combat[0].sent || eligible) && (!combat[1].sent || eligible)) return;
     uint32_t globals = ui_globals(cpu), ec = globals ? u32_at(globals) : 0;
     if (!ec) { memset(combat,0,sizeof combat); combat_ready=0; return; }
+    if (bl_discipline_valid(id)) {
+        // Unlike the no-argument spelling, the pinned server handler requires
+        // exactly one discipline argument to enter its activation branch.
+        static uint32_t commands[BL_DISCIPLINE_COUNT];
+        char cmd[32]; snprintf(cmd, sizeof cmd, "vdiscipline_int %d", id);
+        uint32_t arg = guest_str(&commands[id], cmd);
+        // Use the very same two-argument interface slot as the native
+        // discipline-selection HUD, rather than forwarding through ClientCmd.
+        uint32_t vt = u32_at(ec), send = vt ? u32_at(vt + 27 * 4) : 0;
+        if (arg && send) {
+            static int reported;
+            if (!reported || bl_input_trace()) fprintf(stderr,"[combat] native discipline %d\n",id);
+            reported = 1;
+            uint32_t args[] = {arg, 1};
+            bl_call_guest(cpu,send,BL_THISCALL,ec,2,args);
+        }
+    }
     static uint32_t cache[2][2];
     static const char *const cmds[2][2] = {{"-attack 241", "+attack 241"},
                                          {"-attack2 242", "+attack2 242"}};
     for (int i=0;i<2;i++) {
-        int down=bl_combat_take(&combat[i], i == 1 ? right_eligible : eligible);
+        int down=bl_combat_take(&combat[i],eligible);
         if (down < 0) continue;
-        if (i == 1 && discipline) {
-            // vdiscipline_int uses the game's own last discipline (or highest
-            // available on first use), checks resources and validates the target.
-            if (down) {
-                static uint32_t command;
-                uint32_t a=guest_str(&command,"vdiscipline_int");
-                if (a) bl_call_guest(cpu,bl_h2g(engine_ClientCmdOrig),BL_THISCALL,ec,1,&a);
-            }
-            continue;
-        }
         uint32_t a=guest_str(&cache[i][down],cmds[i][down]);
-        bl_call_guest(cpu,bl_h2g(engine_ClientCmdOrig),BL_THISCALL,ec,1,&a);
-        static unsigned logged;
-        if (bl_input_trace() && logged++ < 64) fprintf(stderr,"[combat] engine command %s\n",cmds[i][down]);
+        if (a) bl_call_guest(cpu,bl_h2g(engine_ClientCmdOrig),BL_THISCALL,ec,1,&a);
     }
 }
 

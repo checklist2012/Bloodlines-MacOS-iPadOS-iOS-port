@@ -28,12 +28,11 @@ static uint32_t this_call(_cpu *cpu, const char *fn, uint32_t self, int n, const
 static uint32_t u32_at(uint32_t guest) { return *(const uint32_t *)bl_g2h(guest); }
 
 // A server-side compatibility recovery, only after the actual local player
-// is alive and has received stable gameplay input. It uses the engine's own
+// is alive and its inventory definitions have been loaded. It uses the engine's own
 // item creation, pickup and equip methods, not fake client inventory entries.
 extern char vampire_InventoryThinkOrig[], vampire_InventoryPlacedOrig[],
     vampire_InventorySectionCount[];
 static uint32_t inventory_player;
-static unsigned inventory_ticks;
 static int inventory_checked;
 
 static uint32_t inventory_name(_cpu *cpu, uint32_t player, uint32_t name)
@@ -48,26 +47,24 @@ static void inventory_recover(_cpu *cpu, uint32_t player)
         const char *opt = getenv("BL_INVENTORY_RECOVERY");
         enabled = !opt || strcmp(opt, "0");
     }
-    if (!enabled) return;
-    if (inventory_player != player) {
-        inventory_player = player;
-        inventory_ticks = 0;
-        inventory_checked = 0;
-    }
-    if (inventory_checked || !bl_combat_gameplay_active() ||
-        !player || (int32_t)u32_at(player + 0x210) <= 0) return;
-    if (++inventory_ticks < 3) return;
-
+    if (!enabled || (inventory_player == player && inventory_checked)) return;
+    if (!bl_guest_heap_has(player, 0x214) || (int32_t)u32_at(player + 0x210) <= 0) return;
     // LocalPlayer is the owning entity; its character pointer is at +0xa8.
     uint32_t local = bl_call_guest(cpu, bl_h2g(vampire_LocalPlayer), BL_CDECL, 0, 0, NULL);
-    if (!local || (local != player && u32_at(local + 0xa8) != player)) {
-        inventory_ticks = 0;
-        return;
+    if (!local || (local != player && (!bl_guest_heap_has(local, 0xac) || u32_at(local + 0xa8) != player))) return;
+    if (inventory_player != player) {
+        inventory_player = player;
+        inventory_checked = 0;
     }
     // Item definitions can arrive after the player entity. Retry without
     // scanning weapon slots until the definitions are actually available.
     uint32_t sections = bl_call_guest(cpu, bl_h2g(vampire_InventorySectionCount), BL_CDECL, 0, 0, NULL);
-    if (!sections || sections > 256) { inventory_ticks = 0; return; }
+    if (!sections || sections > 256) return;
+    // The original player's validation also waits for this virtual predicate.
+    uint32_t vt = u32_at(player);
+    if (!vt) return;
+    uint32_t ready = u32_at(vt + 158 * 4);
+    if (!ready || !(uint8_t)bl_call_guest(cpu, ready, BL_THISCALL, player, 0, NULL)) return;
     inventory_checked = 1;
 
     unsigned owned = 0, other = 0, total = 0;
@@ -76,6 +73,7 @@ static void inventory_recover(_cpu *cpu, uint32_t player)
         uint32_t w = this_call(cpu, vampire_GetWeapon, player, 1, &i);
         if (!w) continue;
         ++total;
+        if (!bl_guest_heap_has(w, 0x120)) { ++other; continue; }
         uint32_t gp = u32_at(w + 0x11c);
         if (!gp) { ++other; continue; }
         const char *name = bl_g2h(gp);
@@ -96,7 +94,6 @@ static void inventory_recover(_cpu *cpu, uint32_t player)
     fprintf(stderr, "[inventory] recovering missing basic equipment: slots=%u repair=%02x\n", total, mask);
 
     static uint32_t names[BL_KIT_COUNT];
-    uint32_t vt = u32_at(player);
     uint32_t give = u32_at(vt + 459 * 4), wield = u32_at(vt + 457 * 4);
     if (!give || !wield) return;
     static const unsigned order[] = {BL_UNARMED, BL_WALLET, BL_KEYRING, BL_CLOTHES, BL_FISTS};
@@ -104,6 +101,7 @@ static void inventory_recover(_cpu *cpu, uint32_t player)
         unsigned j = order[k];
         if (!(mask & (1u << j))) continue;
         if (!names[j]) names[j] = bl_guest_strdup(bl_basic_kit[j]);
+        if (!names[j]) continue;
         if (inventory_name(cpu, player, names[j])) continue;
         uint32_t args[] = {names[j], 0};
         uint32_t result = bl_call_guest(cpu, give, BL_THISCALL, player, 2, args);
@@ -114,7 +112,7 @@ static void inventory_recover(_cpu *cpu, uint32_t player)
     // Only equip the recovered fists if the player now owns them and still
     // has no active weapon, or only has the unarmed placeholder active.
     uint32_t active = this_call(cpu, vampire_GetActiveWeapon, player, 0, NULL);
-    uint32_t active_name = active ? u32_at(active + 0x11c) : 0;
+    uint32_t active_name = active && bl_guest_heap_has(active, 0x120) ? u32_at(active + 0x11c) : 0;
     if ((mask & 1u) && names[BL_FISTS] && inventory_name(cpu, player, names[BL_FISTS]) &&
         (!active || (active_name && !strcasecmp(bl_g2h(active_name), bl_basic_kit[BL_UNARMED])))) {
         uint32_t args[] = {names[BL_FISTS], 0};
@@ -127,9 +125,9 @@ void bl_vampire_InventoryPlaced(_cpu *cpu)
 {
     uint32_t self = ecx;
     inventory_player = self;
-    inventory_ticks = 0;
     inventory_checked = 0;
     bl_call_guest(cpu, bl_h2g(vampire_InventoryPlacedOrig), BL_THISCALL, self, 0, NULL);
+    inventory_recover(cpu, self);
 }
 
 void bl_vampire_InventoryThink(_cpu *cpu)

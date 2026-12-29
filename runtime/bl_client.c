@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "bl_vm.h"
+#include "bl_body_safety.h"
 #include "llasm_cpu.h"
 #include "bl_win32.h"
 
@@ -175,8 +176,13 @@ static int body_placed;  // the last GetRenderOrigin of the body put it under th
 void bl_client_BodyShown(_cpu *cpu)
 {
     uint32_t draw = eax != 0;
-    if (!draw && bl_camera_body()) draw = 1, body_entity = esi, body_index = *(const uint32_t *)REG2PTR(esi + 0x44);
-    else if (draw) body_entity = 0;  // third person: as the game draws it
+    if (!draw && bl_camera_body() && bl_guest_heap_has(esi, 0x6ec)) {
+        uint32_t index = *(const uint32_t *)REG2PTR(esi + 0x44);
+        if (body_entity != esi || body_index != index) body_placed = 0;
+        draw = 1; body_entity = esi; body_index = index;
+    } else {
+        body_entity = 0; body_placed = 0;
+    }
     *(uint32_t *)REG2PTR(esp) = draw;
 }
 
@@ -185,8 +191,9 @@ void bl_client_BodyOrigin(_cpu *cpu)
 {
     static uint32_t place;
     uint32_t r = ecx, use = 0;
-    if (body_entity && r - 4 == body_entity && *(const uint32_t *)REG2PTR(body_entity + 0x44) == body_index &&
-        bl_camera_body()) {
+    if (body_entity && r >= 4 && r - 4 == body_entity &&
+        bl_guest_heap_has(body_entity, 0x6ec) &&
+        *(const uint32_t *)REG2PTR(body_entity + 0x44) == body_index && bl_camera_body()) {
         uint32_t input = *(const uint32_t *)REG2PTR(*(const uint32_t *)REG2PTR(esp + 4));
         uint32_t sa = eax, sc = ecx, sd = edx;
         int third = input && (uint8_t)bl_call_guest(cpu, *(const uint32_t *)REG2PTR(*(const uint32_t *)REG2PTR(input) + 0x74),
@@ -194,6 +201,7 @@ void bl_client_BodyOrigin(_cpu *cpu)
         eax = sa, ecx = sc, edx = sd;
         if (!third) {
             if (!place) place = bl_guest_malloc(12);
+            if (!place) { body_placed = 0; *(uint32_t *)REG2PTR(esp) = 0; return; }
             const float *o = REG2PTR(r + 0x238);
             float *v = bl_g2h(place);
             double dx = view_origin[0] - o[0], dy = view_origin[1] - o[1], dz = view_origin[2] - o[2];
@@ -207,7 +215,7 @@ void bl_client_BodyOrigin(_cpu *cpu)
         } else {
             body_placed = 0;
         }
-    }
+    } else if (r >= 4 && r - 4 == body_entity) body_placed = 0;
     *(uint32_t *)REG2PTR(esp) = use;
 }
 
@@ -219,39 +227,55 @@ void bl_client_BodyOrigin(_cpu *cpu)
 // head meets the neck, so nothing of the head is drawn. The header: +0xf0 the bone
 // count, +0xf4 where the bones are (0xa0 bytes each: +0 the name's offset from the bone,
 // +4 the parent's index; parents come before their children).
-#define MAX_BONES 256
 void bl_client_BodyBones(_cpu *cpu)
 {
-    static uint32_t hdr_seen;
-    static int nhead;
-    static uint16_t head[MAX_BONES];
+    static uint32_t hdr_seen, checksum_seen, count_seen, offset_seen;
+    static unsigned nhead;
+    static uint16_t head[BL_MAX_BODY_BONES];
     uint32_t ent = esi, hdr = ebx;
-    if (!body_placed || ent != body_entity || !hdr || !bl_camera_body()) return;
-    if (hdr != hdr_seen) {
-        hdr_seen = hdr, nhead = 0;
-        int n = *(const int32_t *)REG2PTR(hdr + 0xf0);
-        uint32_t bones = hdr + *(const uint32_t *)REG2PTR(hdr + 0xf4);
-        uint8_t hidden[MAX_BONES] = { 0 };
-        for (int i = 0; i < n && i < MAX_BONES; i++) {
-            uint32_t b = bones + (uint32_t)i * 0xa0;
-            const char *name = REG2PTR(b + *(const uint32_t *)REG2PTR(b));
-            int parent = *(const int32_t *)REG2PTR(b + 4);
-            char low[64];
-            size_t k = 0;
-            for (; name[k] && k < sizeof low - 1; k++) low[k] = (char)(name[k] | 0x20);
-            low[k] = 0;
-            hidden[i] = (parent >= 0 && parent < i && hidden[parent]) || (strstr(low, "head") && !strstr(low, "nub"));
+    if (!bl_body_active(ent, body_entity, body_placed) || !hdr || !bl_camera_body() ||
+        !bl_guest_heap_has(ent, 0x6ec) || !bl_guest_heap_has(hdr, 0xf8) ||
+        *(const uint32_t *)REG2PTR(ent + 0x44) != body_index) return;
+    const uint8_t *header = bl_g2h(hdr);
+    uint32_t checksum, length, count, offset;
+    memcpy(&checksum, header + 8, 4); memcpy(&length, header + 0x4c, 4);
+    memcpy(&count, header + 0xf0, 4); memcpy(&offset, header + 0xf4, 4);
+    if (!bl_body_model_ok(length, count, offset) || !bl_guest_heap_has(hdr, length)) return;
+    if (hdr != hdr_seen || checksum != checksum_seen || count != count_seen || offset != offset_seen) {
+        hdr_seen = hdr; checksum_seen = checksum; count_seen = count; offset_seen = offset;
+        nhead = 0;
+        uint8_t hidden[BL_MAX_BODY_BONES] = {0};
+        for (uint32_t i = 0; i < count; ++i) {
+            uint32_t pos = offset + i * 0xa0;
+            const uint8_t *bone = header + pos;
+            int32_t name_offset, parent;
+            memcpy(&name_offset, bone, 4); memcpy(&parent, bone + 4, 4);
+            char low[64] = {0};
+            if (name_offset > 0 && (uint32_t)name_offset < length - pos) {
+                const uint8_t *name = bone + name_offset;
+                size_t max = length - pos - (uint32_t)name_offset;
+                if (max > sizeof low - 1) max = sizeof low - 1;
+                for (size_t k = 0; k < max && name[k]; ++k) low[k] = (char)(name[k] | 0x20);
+            }
+            hidden[i] = (parent >= 0 && (uint32_t)parent < i && hidden[parent]) ||
+                        (strstr(low, "head") && !strstr(low, "nub"));
             if (hidden[i]) head[nhead++] = (uint16_t)i;
         }
-        fprintf(stderr, "[body] %d of %d bones hidden as the head\n", nhead, n);
     }
+    // Zero bones to hide is normal for transient/weapon models. Never read a
+    // matrix pointer from a missing entity, nor write beyond the mapped array.
+    if (!nhead) return;
     uint32_t m = *(const uint32_t *)REG2PTR(ent + 0x6e8);
-    if (!m || !nhead) return;
-    const float *root = REG2PTR(m + head[0] * 0x30u);
-    float at[3] = { root[3], root[7], root[11] };
-    for (int i = 0; i < nhead; i++) {
-        float *b = REG2PTR(m + head[i] * 0x30u);
-        for (int r = 0; r < 3; r++) b[r * 4] = b[r * 4 + 1] = b[r * 4 + 2] = 0, b[r * 4 + 3] = at[r];
+    if (!m || !bl_guest_heap_has(m, count * 0x30u)) return;
+    float *matrices = bl_g2h(m);
+    const float *root = matrices + head[0] * 12u;
+    float at[3] = {root[3], root[7], root[11]};
+    for (unsigned i = 0; i < nhead; ++i) {
+        float *bone = matrices + head[i] * 12u;
+        for (int r = 0; r < 3; ++r) {
+            bone[r*4] = bone[r*4+1] = bone[r*4+2] = 0;
+            bone[r*4+3] = at[r];
+        }
     }
 }
 

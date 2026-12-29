@@ -1,5 +1,7 @@
 // Guest memory window, guest heap and CPU state. See bl_vm.h.
 #include "bl_vm.h"
+#include "bl_heap_classes.h"
+#include <stdatomic.h>
 
 #include <mach-o/dyld.h>
 #include <dlfcn.h>
@@ -144,24 +146,10 @@ void bl_vm_init(void)
 
 // Guest heap: size classes at quarter steps between powers of two (at most 25%
 // waste), with free lists. Blocks never return to the host.
-#define MIN_SHIFT 4
-#define MAX_SHIFT 30
-#define HDR 16
 #define HEAP_LIVE 0x48454150u
 #define HEAP_FREE 0x46524545u
-#define NCLASSES (4 * (MAX_SHIFT + 1))
 static uint32_t free_lists[NCLASSES];
-
-// Class c holds blocks of (4 + c % 4) << (c / 4 - 2) bytes.
-static uint64_t class_len(unsigned c) { return (uint64_t)(4 + c % 4) << (c / 4 - 2); }
-
-static unsigned size_class(uint32_t size)
-{
-    uint64_t need = (uint64_t)size + HDR;
-    unsigned c = 4 * MIN_SHIFT;
-    while (c < NCLASSES && (class_len(c) < need || class_len(c) % 16)) c++;  // keep blocks 16-byte aligned
-    return c;
-}
+static _Atomic uint64_t live_class_bytes;
 
 static pthread_mutex_t heap_lock = PTHREAD_MUTEX_INITIALIZER;
 static void bl_guest_free_unlocked(uint32_t addr);
@@ -185,9 +173,9 @@ static void carve(uint8_t *p, uint64_t len)
 // Once the heap is used up, a freed block of a bigger class is split: its front
 // serves this request and the rest goes back to the free lists. Long sessions
 // otherwise run out while plenty of freed memory sits in the wrong classes.
-static uint8_t *split_bigger(unsigned s)
+static uint8_t *split_bigger(unsigned s, uint64_t max_len)
 {
-    for (unsigned c = s + 1; c < NCLASSES; c++) {
+    for (unsigned c = s + 1; c < NCLASSES && class_len(c) <= max_len; c++) {
         if (!free_lists[c]) continue;
         uint8_t *block = bl_g2h(free_lists[c]);
         free_lists[c] = *(uint32_t *)(block + 4);
@@ -212,9 +200,12 @@ static uint32_t bl_guest_malloc_unlocked(uint32_t size)
         free_lists[s] = *(uint32_t *)(block + 4);
     } else {
         uint64_t len = class_len(s);
+        // Reuse nearby larger blocks before growing the committed high-water
+        // mark. Limit splitting to large requests and at most 2x the size.
+        if (len >= (64u << 10) && (block = split_bigger(s, len * 2))) goto found;
         while ((uint64_t)(arenas[cur_arena].end - heap_bump) < len) {
             if (cur_arena + 1 >= narenas) {
-                block = split_bigger(s);
+                block = split_bigger(s, UINT64_MAX);
                 if (block) goto found;
                 fprintf(stderr, "[heap] full asking %u: arena %d of %d, bump %p, end %p, base %p\n", size, cur_arena, narenas,
                         (void *)heap_bump, (void *)arenas[cur_arena].end, (void *)arenas[cur_arena].base);
@@ -234,6 +225,7 @@ found:;
     *(uint32_t *)(block + 4) = 0;
     *(uint32_t *)(block + 8) = size;
     *(uint32_t *)(block + 12) = HEAP_LIVE;
+    atomic_fetch_add_explicit(&live_class_bytes, class_len(s), memory_order_relaxed);
     return bl_h2g(block + HDR);
 }
 
@@ -319,6 +311,7 @@ static void bl_guest_free_unlocked(uint32_t addr)
     if (!block) bl_fatal("free of invalid or already freed guest pointer 0x%08x", addr);
     uint32_t s=*(uint32_t *)block;
     *(uint32_t *)(block+12)=HEAP_FREE;
+    atomic_fetch_sub_explicit(&live_class_bytes, class_len(s), memory_order_relaxed);
     *(uint32_t *)(block + 4) = free_lists[s];
     free_lists[s] = bl_h2g(block);
 }
@@ -468,8 +461,9 @@ void bl_vm_describe(void)
         if (i < cur_arena) used += arenas[i].end - arenas[i].base;
         total += arenas[i].end - arenas[i].base;
     }
-    fprintf(stderr, "  guest heap %d ranges, %llu of %llu MiB used\n", narenas, (unsigned long long)(used >> 20),
-            (unsigned long long)(total >> 20));
+    fprintf(stderr, "  guest heap %d ranges, %llu/%llu MiB high-water, %llu MiB live blocks\n",
+            narenas, (unsigned long long)(used >> 20), (unsigned long long)(total >> 20),
+            (unsigned long long)(atomic_load_explicit(&live_class_bytes, memory_order_relaxed) >> 20));
     if (cpu)
         fprintf(stderr, "  thread stack 0x%08x-0x%08x esp 0x%08x\n", bl_h2g(cpu->stack_bottom),
                 bl_h2g(cpu->stack_top), esp);

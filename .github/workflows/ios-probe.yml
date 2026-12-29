@@ -69,6 +69,12 @@ jobs:
           clang -Wall -Wextra -Werror -I runtime tests/inventory_recovery.c -o "$RUNNER_TEMP/inventory-recovery"
           "$RUNNER_TEMP/inventory-recovery"
           python3 tests/test_wrap_gameplay.py
+      - name: Test body, discipline and heap safety
+        run: |
+          for test in body_safety discipline_input heap_classes; do
+            clang -Wall -Wextra -Werror -I runtime "tests/$test.c" -o "$RUNNER_TEMP/$test"
+            "$RUNNER_TEMP/$test"
+          done
       - name: Test mobile input queue and focus recovery
         run: |
           clang -Wall -Wextra -Werror -I runtime tests/ios_event_queue.c -o "$RUNNER_TEMP/ios-event-queue"
