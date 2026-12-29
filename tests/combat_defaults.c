@@ -1,5 +1,4 @@
 #include "bl_combat_defaults.h"
-#include "bl_combat_input.h"
 #include "bl_input.h"
 #include <assert.h>
 #include <string.h>
@@ -41,22 +40,11 @@ int main(void) {
     load(overlay,data,sizeof data); assert(!strncmp(data,script,strlen(script)));
     assert(!strcmp(data+strlen(script),bl_combat_suffix));
     assert(unlink(cfg)==0 && unlink(autoexec)==0 && unlink(overlay)==0 && rmdir(dir)==0);
-    struct bl_combat_button b={0};
-    assert(!bl_combat_edge(&b,1,0)); // ordinary UI click is not swallowed
-    assert(!bl_combat_edge(&b,0,0));
-    assert(bl_combat_edge(&b,1,1)); assert(bl_combat_edge(&b,0,1)); // same-frame tap
-    assert(bl_combat_take(&b,1)==1); assert(bl_combat_take(&b,1)==0);
-    assert(bl_combat_take(&b,1)==-1);
-    assert(bl_combat_edge(&b,1,1)); assert(bl_combat_take(&b,1)==1);
-    assert(bl_combat_take(&b,1)==-1); // hold remains down
-    bl_combat_cancel(&b); assert(bl_combat_take(&b,0)==0); // focus loss release
-    assert(bl_combat_take(&b,0)==-1);
-    assert(bl_combat_edge(&b,1,1)); bl_combat_cancel(&b); assert(bl_combat_take(&b,0)==-1); // no phantom press
     for(int i=0;i<2;i++) {
         bl_input_vk(1,1);bl_input_vk(2,1);
         assert(bl_u32_GetKeyState_c(1)==0xffff8000u && bl_u32_GetKeyState_c(2)==0xffff8000u);
         bl_input_vk(1,0);bl_input_vk(2,0);
         assert(bl_u32_GetKeyState_c(1)==0 && bl_u32_GetKeyState_c(2)==0);
     }
-    puts("Combat config, original autoexec preservation, direct input queue, mouse VK: OK");
+    puts("Combat config, original autoexec preservation, mouse VK: OK");
 }

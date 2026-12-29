@@ -11,8 +11,6 @@
 // original (a global proc named ..._Orig in the replacement) and returns for it.
 #include <stdint.h>
 #include <stdlib.h>
-#include "bl_combat_defaults.h"
-#include "bl_combat_input.h"
 #include "bl_combat_recovery.h"
 #include "bl_discipline_input.h"
 #include <stdio.h>
@@ -50,10 +48,7 @@ static int in_show, open_before, tracking, menu_open, console_pause, prior_pause
 static uint32_t panel_at_open;
 static double time_at_open;
 static char level_at_open[128];
-// Direct combat input is queued on the guest main thread by the platform
-// input layer and dispatched at present, never from a UIKit callback. Only
-// mouse-look gameplay routes here; ordinary UI clicks retain Win32 routing.
-static struct bl_combat_button combat[2];
+// Recover missing gameplay input edges without swallowing platform mouse events.
 static struct bl_recovery_button recovery[3];
 static struct bl_discipline_input discipline_input = {0, -1};
 int bl_client_selected_discipline(void *cpu);
@@ -70,11 +65,6 @@ static int recovery_enabled(void)
 static int combat_capture, combat_ready, combat_world;
 int bl_dialog_active(void);
 float bl_dialog_focus(void);
-static int combat_enabled(void)
-{
-    const char *opt = getenv("BL_DIRECT_COMBAT");
-    return !recovery_enabled() && opt && !strcmp(opt,"1");
-}
 // Selected disciplines use the native explicit command by default. When
 // nothing is selected, or this compatibility route is disabled, keep attack2.
 static int discipline_command_mode(void)
@@ -85,11 +75,6 @@ static int discipline_command_mode(void)
         enabled = !opt || strcmp(opt, "0");
     }
     return enabled;
-}
-static int combat_eligible(void)
-{
-    return combat_ready && combat_capture && combat_world && combat_enabled() &&
-           !bl_dialog_active() && bl_dialog_focus() <= 0;
 }
 int bl_combat_gameplay_active(void)
 {
@@ -235,7 +220,6 @@ void bl_combat_capture(int captured)
     if (!combat_capture) {
         memset(recovery, 0, sizeof recovery);
         bl_discipline_reset(&discipline_input);
-        for (int i=0;i<2;i++) bl_combat_cancel(&combat[i]);
     }
 }
 void bl_combat_world(int world)
@@ -246,26 +230,17 @@ void bl_combat_world(int world)
     if (!combat_world) {
         memset(recovery, 0, sizeof recovery);
         bl_discipline_reset(&discipline_input);
-        for (int i=0;i<2;i++) bl_combat_cancel(&combat[i]);
     }
 }
 void bl_combat_reset(void)
 {
     memset(recovery, 0, sizeof recovery);
     bl_discipline_reset(&discipline_input);
-    for(int i=0;i<2;i++) bl_combat_cancel(&combat[i]);
 }
-int bl_combat_route(int button,int down)
+void bl_combat_mouse(int button,int down)
 {
-    if ((unsigned)button >= 2) return 0;
-    bl_recovery_edge(&recovery[button], down, recovery_eligible());
-    int eligible= combat_eligible();
-    int routed=bl_combat_edge(&combat[button],down,eligible);
-    static unsigned fallback_logged;
-    if (down && !routed && bl_input_trace() && fallback_logged++ < 64)
-        fprintf(stderr,"[combat] normal mouse %d (ready=%d capture=%d world=%d dialog=%d)\n",
-                button,combat_ready,combat_capture,combat_world,bl_dialog_active());
-    return routed;
+    if ((unsigned)button < 2)
+        bl_recovery_edge(&recovery[button], down, recovery_eligible());
 }
 
 // Inside GameUI's hide (0x100059D0), for the "unpause" it sends.
@@ -312,7 +287,7 @@ static double engine_time(void) { return eng.time ? *(const double *)bl_g2h(eng.
 
 // The GameUI client pointer is already used by the console pause fix. Reapply
 // defaults once after cfg/autoexec processing; do not overwrite Gothic changes
-// when the options menu closes again. Direct commands are opt-in diagnostics.
+// when the options menu closes again.
 static void combat_rebind(_cpu *cpu)
 {
     const char *opt = getenv("BL_REPAIR_COMBAT");
@@ -334,50 +309,6 @@ static void combat_rebind(_cpu *cpu)
     combat_ready = 1;
     fprintf(stderr,"[controls] engine bootstrap MOUSE1/+attack, MOUSE2/+attack2, F/+feed\n");
 }
-// Read-only interpreter probe, independent of the optional quest compass.
-extern char vampire_python21_Py__IsInitialized[], vampire_python21_PyErr__Occurred[],
-    vampire_python21_PyImport__GetModuleDict[], vampire_python21_PyModule__GetDict[],
-    vampire_python21_PyDict__GetItemString[];
-static uint32_t python_call(_cpu *cpu,const char *fn,int n,const uint32_t *args)
-{
-    return bl_call_guest(cpu,bl_h2g(fn),BL_CDECL,0,n,args);
-}
-static uint32_t python_lookup(_cpu *cpu,uint32_t dict,const char *key,uint32_t *slot)
-{
-    if(!dict)return 0;
-    uint32_t name=guest_str(slot,key);
-    if(!name)return 0;
-    uint32_t args[2]={dict,name};
-    return python_call(cpu,vampire_python21_PyDict__GetItemString,2,args);
-}
-static void python_probe(_cpu *cpu)
-{
-    static unsigned steady, attempted;
-    if(attempted)return;
-    static int enabled=-1;
-    if(enabled<0){const char *opt=getenv("BL_PYTHON_PROBE");enabled=opt && !strcmp(opt,"1");}
-    if(!enabled){attempted=1;return;}
-    if(!combat_ready || !combat_capture || !combat_world ||
-       bl_dialog_active() || bl_dialog_focus()>0){steady=0;return;}
-    if(++steady<120)return;
-    attempted=1;
-    unsigned init=python_call(cpu,vampire_python21_Py__IsInitialized,0,NULL)!=0;
-    fprintf(stderr,"[python] gameplay interpreter initialized=%u\n",init);
-    if(!init)return;
-    if(python_call(cpu,vampire_python21_PyErr__Occurred,0,NULL)){
-        fprintf(stderr,"[python] pending game exception; probe left it untouched\n");return;
-    }
-    uint32_t mods=python_call(cpu,vampire_python21_PyImport__GetModuleDict,0,NULL);
-    static uint32_t main_key,vampire_key,find_key,g_key,ccmd_key;
-    uint32_t main=python_lookup(cpu,mods,"__main__",&main_key);
-    uint32_t vampire=python_lookup(cpu,mods,"vampire",&vampire_key);
-    uint32_t dict=main?python_call(cpu,vampire_python21_PyModule__GetDict,1,&main):0;
-    unsigned find=python_lookup(cpu,dict,"FindPlayer",&find_key)!=0;
-    unsigned glob=python_lookup(cpu,dict,"G",&g_key)!=0;
-    unsigned ccmd=python_lookup(cpu,dict,"ccmd",&ccmd_key)!=0;
-    fprintf(stderr,"[python] modules __main__=%u vampire=%u; globals FindPlayer=%u G=%u ccmd=%u\n",
-            main!=0,vampire!=0,find,glob,ccmd);
-}
 static int quit_requested;
 void bl_request_game_quit(void) { if (!quit_requested) quit_requested = 1; }
 
@@ -397,41 +328,27 @@ void bl_combat_flush(void)
         return;
     }
     if (quit_requested) return;
-    python_probe(cpu);
     int id = discipline_input.pending < 0 ? -1 :
         bl_discipline_take(&discipline_input, combat_ready && bl_combat_gameplay_active());
-    if (id < 0 && !combat[0].count && !combat[1].count && !combat[0].sent && !combat[1].sent) return;
-    int eligible = combat_eligible();
-    if (id < 0 && !combat[0].count && !combat[1].count &&
-        (!combat[0].sent || eligible) && (!combat[1].sent || eligible)) return;
+    if (!bl_discipline_valid(id)) return;
     uint32_t globals = ui_globals(cpu), ec = globals ? u32_at(globals) : 0;
-    if (!ec) { memset(combat,0,sizeof combat); combat_ready=0; return; }
-    if (bl_discipline_valid(id)) {
-        // Unlike the no-argument spelling, the pinned server handler requires
-        // exactly one discipline argument to enter its activation branch.
-        static uint32_t commands[BL_DISCIPLINE_COUNT];
-        char cmd[32]; snprintf(cmd, sizeof cmd, "vdiscipline_int %d", id);
-        uint32_t arg = guest_str(&commands[id], cmd);
-        // Use the very same two-argument interface slot as the native
-        // discipline-selection HUD, rather than forwarding through ClientCmd.
-        uint32_t send = bl_guest_vfunc(ec, 27 * 4);
-        if (arg && send) {
-            static int reported;
-            if (!reported || bl_input_trace()) fprintf(stderr,"[combat] native discipline %d\n",id);
-            reported = 1;
-            uint32_t args[] = {arg, 1};
-            bl_call_guest(cpu,send,BL_THISCALL,ec,2,args);
-        }
+    if (!ec) { combat_ready=0; return; }
+    // Unlike the no-argument spelling, the pinned server handler requires
+    // exactly one discipline argument to enter its activation branch.
+    static uint32_t commands[BL_DISCIPLINE_COUNT];
+    char cmd[32]; snprintf(cmd, sizeof cmd, "vdiscipline_int %d", id);
+    uint32_t arg = guest_str(&commands[id], cmd);
+    // Use the very same two-argument interface slot as the native
+    // discipline-selection HUD, rather than forwarding through ClientCmd.
+    uint32_t send = bl_guest_vfunc(ec, 27 * 4);
+    if (arg && send) {
+        static int reported;
+        if (!reported || bl_input_trace()) fprintf(stderr,"[combat] native discipline %d\n",id);
+        reported = 1;
+        uint32_t args[] = {arg, 1};
+        bl_call_guest(cpu,send,BL_THISCALL,ec,2,args);
     }
-    static uint32_t cache[2][2];
-    static const char *const cmds[2][2] = {{"-attack 241", "+attack 241"},
-                                         {"-attack2 242", "+attack2 242"}};
-    for (int i=0;i<2;i++) {
-        int down=bl_combat_take(&combat[i],eligible);
-        if (down < 0) continue;
-        uint32_t a=guest_str(&cache[i][down],cmds[i][down]);
-        if (a) bl_call_guest(cpu,bl_h2g(engine_ClientCmdOrig),BL_THISCALL,ec,1,&a);
-    }
+
 }
 
 // Con_ShowConsole (engine 0x2010DC10, cdecl, no arguments).

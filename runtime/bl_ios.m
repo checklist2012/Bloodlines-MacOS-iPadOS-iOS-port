@@ -148,7 +148,7 @@ void bl_cocoa_button(int b,int down) {
     static const uint32_t flags[]={1,2,16}, msgs[]={0x201,0x204,0x207};
     if(b<0||b>2||buttons[b]==!!down) return;
     buttons[b]=!!down;
-    if(bl_combat_route(b,down))return;
+    bl_combat_mouse(b,down);
     mouse_flags=down?mouse_flags|flags[b]:mouse_flags&~flags[b]; bl_input_mouse_button(b,down);
     bl_u32_PostMessageA_c(hwnd,msgs[b]+!down,mouse_flags,cursor_lp());
     bl_u32_PostMessageA_c(hwnd,0x200,mouse_flags,cursor_lp());
