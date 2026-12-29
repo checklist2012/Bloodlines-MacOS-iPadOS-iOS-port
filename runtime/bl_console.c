@@ -295,14 +295,16 @@ static uint32_t console_panel(void)
 // vgui Panel::IsVisible (vtable +0x58).
 static int visible(_cpu *cpu, uint32_t panel)
 {
-    return panel && (uint8_t)bl_call_guest(cpu, u32_at(u32_at(panel) + 0x58), BL_THISCALL, panel, 0, NULL);
+    uint32_t fn = bl_guest_vfunc(panel, 0x58);
+    return fn && (uint8_t)bl_call_guest(cpu, fn, BL_THISCALL, panel, 0, NULL);
 }
 
 // IVEngineClient::GetLevelName (vtable +0x1A8), "" when there is no engine client.
 static const char *level_name(_cpu *cpu)
 {
-    uint32_t ec = u32_at(ui_globals(cpu)), name = 0;
-    if (ec) name = bl_call_guest(cpu, u32_at(u32_at(ec) + 0x1a8), BL_THISCALL, ec, 0, NULL);
+    uint32_t ec = bl_guest_read32(ui_globals(cpu)), name = 0;
+    uint32_t fn = bl_guest_vfunc(ec, 0x1a8);
+    if (fn) name = bl_call_guest(cpu, fn, BL_THISCALL, ec, 0, NULL);
     return name ? (const char *)bl_g2h(name) : "";
 }
 
@@ -412,7 +414,7 @@ void bl_combat_flush(void)
         uint32_t arg = guest_str(&commands[id], cmd);
         // Use the very same two-argument interface slot as the native
         // discipline-selection HUD, rather than forwarding through ClientCmd.
-        uint32_t vt = u32_at(ec), send = vt ? u32_at(vt + 27 * 4) : 0;
+        uint32_t send = bl_guest_vfunc(ec, 27 * 4);
         if (arg && send) {
             static int reported;
             if (!reported || bl_input_trace()) fprintf(stderr,"[combat] native discipline %d\n",id);

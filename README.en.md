@@ -124,6 +124,8 @@ To enable verbose heap/thread tracing, create `verbose-log.txt` in Documents bef
 
 Back up Documents/Saves before upgrading. No need to recopy the game for a runtime-only update when the data container is preserved.
 
+The first-person body is an experimental Gameplay option, disabled by default for stability; enable it manually after testing.
+
 ## Development
 
 - [iPadOS technical build and diagnostics](ios/README.md)

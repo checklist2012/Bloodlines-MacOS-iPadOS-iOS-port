@@ -71,7 +71,7 @@ jobs:
           python3 tests/test_wrap_gameplay.py
       - name: Test body, discipline and heap safety
         run: |
-          for test in body_safety discipline_input heap_classes; do
+          for test in body_safety discipline_input heap_classes guest_address; do
             clang -Wall -Wextra -Werror -I runtime "tests/$test.c" -o "$RUNNER_TEMP/$test"
             "$RUNNER_TEMP/$test"
           done

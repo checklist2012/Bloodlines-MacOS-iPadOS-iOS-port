@@ -82,7 +82,7 @@ static void report(int sig, siginfo_t *info, void *vctx)
     dladdr((void *)pc, &pci);
     dladdr((void *)lr, &lri);
     fprintf(stderr, "  pc +%llx lr +%llx (from the load address)\n", (unsigned long long)(pc - (uint64_t)pci.dli_fbase),
-            (unsigned long long)(lr - (uint64_t)pci.dli_fbase));
+            (unsigned long long)(lr - (uint64_t)lri.dli_fbase));
     fprintf(stderr, "  pc 0x%llx %s+0x%llx\n  lr 0x%llx %s+0x%llx\n", (unsigned long long)pc,
             pci.dli_sname ? pci.dli_sname : "?", (unsigned long long)(pc - (uint64_t)pci.dli_saddr),
             (unsigned long long)lr, lri.dli_sname ? lri.dli_sname : "?",

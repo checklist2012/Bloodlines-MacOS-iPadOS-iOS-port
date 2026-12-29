@@ -64,14 +64,20 @@ static int body_setting = -1;
 
 int bl_camera_body(void)
 {
-    if (body_setting < 0) body_setting = bl_reg_get_dword(CAMERA_KEY, "FirstPersonBody", 1) != 0;
+    if (body_setting < 0) {
+        const char *opt = getenv("BL_FIRST_PERSON_BODY");
+        // New key intentionally resets the old enabled-by-default experiment.
+        body_setting = opt ? strcmp(opt, "0") != 0 :
+            bl_reg_get_dword(CAMERA_KEY, "FirstPersonBodyV2", 0) != 0;
+        fprintf(stderr, "[body] experimental first-person model: %s\n", body_setting ? "on" : "off");
+    }
     return body_setting;
 }
 
 void bl_camera_body_set(int on)
 {
     body_setting = on != 0;
-    bl_reg_set_dword(CAMERA_KEY, "FirstPersonBody", (uint32_t)body_setting);
+    bl_reg_set_dword(CAMERA_KEY, "FirstPersonBodyV2", (uint32_t)body_setting);
 }
 
 // Where the view was last drawn from and which way it looked (bl_client_HorPlus), before
@@ -186,7 +192,8 @@ void bl_client_BodyShown(_cpu *cpu)
     *(uint32_t *)REG2PTR(esp) = draw;
 }
 
-// esp[0] the answer (1: eax holds the place), esp[1] the address of the client's `input`.
+// esp[0] the answer (1: eax holds the place). The existing wrapper still
+// pushes the unused input-global address at esp[1] for object compatibility.
 void bl_client_BodyOrigin(_cpu *cpu)
 {
     static uint32_t place;
@@ -194,27 +201,20 @@ void bl_client_BodyOrigin(_cpu *cpu)
     if (body_entity && r >= 4 && r - 4 == body_entity &&
         bl_guest_heap_has(body_entity, 0x6ec) &&
         *(const uint32_t *)REG2PTR(body_entity + 0x44) == body_index && bl_camera_body()) {
-        uint32_t input = *(const uint32_t *)REG2PTR(*(const uint32_t *)REG2PTR(esp + 4));
-        uint32_t sa = eax, sc = ecx, sd = edx;
-        int third = input && (uint8_t)bl_call_guest(cpu, *(const uint32_t *)REG2PTR(*(const uint32_t *)REG2PTR(input) + 0x74),
-                                                    BL_THISCALL, input, 0, NULL);
-        eax = sa, ecx = sc, edx = sd;
-        if (!third) {
-            if (!place) place = bl_guest_malloc(12);
-            if (!place) { body_placed = 0; *(uint32_t *)REG2PTR(esp) = 0; return; }
-            const float *o = REG2PTR(r + 0x238);
-            float *v = bl_g2h(place);
-            double dx = view_origin[0] - o[0], dy = view_origin[1] - o[1], dz = view_origin[2] - o[2];
-            int at_eyes = view_seen && dx * dx + dy * dy < 64 * 64 && dz > 0 && dz < 96;
-            double yaw = view_angles[1] * M_PI / 180, down = fmin(fmax(view_angles[0] / 89.0, 0.0), 1.0);
-            double back = BODY_BACK + BODY_DOWN * down;
-            v[0] = view_origin[0] - (float)(back * cos(yaw)), v[1] = view_origin[1] - (float)(back * sin(yaw));
-            v[2] = at_eyes ? o[2] : o[2] - 10000;
-            eax = place, use = 1;
-            body_placed = at_eyes;
-        } else {
-            body_placed = 0;
-        }
+        // ShouldDraw already obtained the native third-person decision.
+        // Do not call another guest virtual method during render-origin lookup.
+        if (!place) place = bl_guest_malloc(12);
+        if (!place) { body_placed = 0; *(uint32_t *)REG2PTR(esp) = 0; return; }
+        const float *o = REG2PTR(r + 0x238);
+        float *v = bl_g2h(place);
+        double dx = view_origin[0] - o[0], dy = view_origin[1] - o[1], dz = view_origin[2] - o[2];
+        int at_eyes = view_seen && dx * dx + dy * dy < 64 * 64 && dz > 0 && dz < 96;
+        double yaw = view_angles[1] * M_PI / 180, down = fmin(fmax(view_angles[0] / 89.0, 0.0), 1.0);
+        double back = BODY_BACK + BODY_DOWN * down;
+        v[0] = view_origin[0] - (float)(back * cos(yaw)), v[1] = view_origin[1] - (float)(back * sin(yaw));
+        v[2] = at_eyes ? o[2] : o[2] - 10000;
+        eax = place, use = 1;
+        body_placed = at_eyes;
     } else if (r >= 4 && r - 4 == body_entity) body_placed = 0;
     *(uint32_t *)REG2PTR(esp) = use;
 }
@@ -288,11 +288,14 @@ void bl_client_FilterSame(_cpu *cpu)
     uint32_t filter = *(const uint32_t *)REG2PTR(esp), skip = 0;
     esp += 4;
     if (edi == eax) {
-        uint32_t sa = eax, sc = ecx, sd = edx, m = *(const uint32_t *)REG2PTR(*(const uint32_t *)REG2PTR(filter) + 4);
-        uint32_t vt = *(const uint32_t *)REG2PTR(m);
-        int changed = (uint8_t)bl_call_guest(cpu, *(const uint32_t *)REG2PTR(vt + 4), BL_THISCALL, m, 0, NULL);
+        uint32_t sa = eax, sc = ecx, sd = edx;
+        uint32_t f = bl_guest_read32(filter), m = f && f <= UINT32_MAX - 4 ? bl_guest_read32(f + 4) : 0;
+        uint32_t fn = bl_guest_vfunc(m, 4);
+        if (fn && m <= UINT32_MAX - 0x2c && bl_guest_readable(m + 0x2c, 4)) {
+            int changed = (uint8_t)bl_call_guest(cpu, fn, BL_THISCALL, m, 0, NULL);
+            skip = !changed && bl_guest_read32(m + 0x2c) == 1;
+        }
         eax = sa, ecx = sc, edx = sd;
-        skip = !changed && *(const uint32_t *)REG2PTR(m + 0x2c) == 1;
     }
     esp -= 4;
     *(uint32_t *)REG2PTR(esp) = skip;

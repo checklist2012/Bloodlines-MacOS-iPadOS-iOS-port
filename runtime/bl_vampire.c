@@ -61,9 +61,7 @@ static void inventory_recover(_cpu *cpu, uint32_t player)
     uint32_t sections = bl_call_guest(cpu, bl_h2g(vampire_InventorySectionCount), BL_CDECL, 0, 0, NULL);
     if (!sections || sections > 256) return;
     // The original player's validation also waits for this virtual predicate.
-    uint32_t vt = u32_at(player);
-    if (!vt) return;
-    uint32_t ready = u32_at(vt + 158 * 4);
+    uint32_t ready = bl_guest_vfunc(player, 158 * 4);
     if (!ready || !(uint8_t)bl_call_guest(cpu, ready, BL_THISCALL, player, 0, NULL)) return;
     inventory_checked = 1;
 
@@ -94,7 +92,7 @@ static void inventory_recover(_cpu *cpu, uint32_t player)
     fprintf(stderr, "[inventory] recovering missing basic equipment: slots=%u repair=%02x\n", total, mask);
 
     static uint32_t names[BL_KIT_COUNT];
-    uint32_t give = u32_at(vt + 459 * 4), wield = u32_at(vt + 457 * 4);
+    uint32_t give = bl_guest_vfunc(player, 459 * 4), wield = bl_guest_vfunc(player, 457 * 4);
     if (!give || !wield) return;
     static const unsigned order[] = {BL_UNARMED, BL_WALLET, BL_KEYRING, BL_CLOTHES, BL_FISTS};
     for (unsigned k = 0; k < BL_KIT_COUNT; ++k) {
@@ -140,7 +138,8 @@ void bl_vampire_InventoryThink(_cpu *cpu)
 // CBaseCombatWeapon::IsStackable (vtable +0x5CC): the item's is_stackable in vdata/items.
 static int stackable(_cpu *cpu, uint32_t weapon)
 {
-    return (uint8_t)bl_call_guest(cpu, u32_at(u32_at(weapon) + 0x5cc), BL_THISCALL, weapon, 0, NULL);
+    uint32_t fn = bl_guest_vfunc(weapon, 0x5cc);
+    return fn && (uint8_t)bl_call_guest(cpu, fn, BL_THISCALL, weapon, 0, NULL);
 }
 
 // On an NPC's death (0x1032BA84, ecx the NPC): drop every weapon it holds, not only the

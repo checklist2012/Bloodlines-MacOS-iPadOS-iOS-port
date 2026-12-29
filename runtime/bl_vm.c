@@ -1,11 +1,13 @@
 // Guest memory window, guest heap and CPU state. See bl_vm.h.
 #include "bl_vm.h"
 #include "bl_heap_classes.h"
+#include "bl_guest_address.h"
 #include <stdatomic.h>
 
 #include <mach-o/dyld.h>
 #include <dlfcn.h>
 #include <mach-o/loader.h>
+#include <mach/vm_prot.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,6 +38,12 @@ extern void (*ptr_initialize_pointers)(uint64_t);
 static struct { uint8_t *base, *end; } arenas[MAX_ARENAS];
 static int narenas, cur_arena;
 static uint8_t *heap_bump;
+// Guest callbacks are statically translated into this Mach-O's instruction
+// section. Data pointers must not be interpreted as ARM instructions/vtables.
+static uint64_t text_lo, text_hi;
+static struct { uint64_t lo, hi; } data_ranges[32];
+static unsigned ndata_ranges;
+
 
 _Noreturn void bl_fatal(const char *fmt, ...)
 {
@@ -80,6 +88,17 @@ static void main_image_range(uint64_t *lo, uint64_t *hi)
         const struct segment_command_64 *seg = (const void *)lc;
         if (!seg->vmsize || !strcmp(seg->segname, SEG_PAGEZERO)) continue;
         uint64_t start = seg->vmaddr + slide, end = start + seg->vmsize;
+        if ((seg->initprot & VM_PROT_READ) && ndata_ranges < 32) {
+            data_ranges[ndata_ranges].lo = start;
+            data_ranges[ndata_ranges++].hi = end;
+        }
+        const struct section_64 *sections = (const void *)(seg + 1);
+        for (uint32_t j = 0; j < seg->nsects; ++j) {
+            if (!strncmp(sections[j].sectname, "__text", 16)) {
+                text_lo = sections[j].addr + slide;
+                text_hi = text_lo + sections[j].size;
+            }
+        }
         if (start < *lo) *lo = start;
         if (end > *hi) *hi = end;
     }
@@ -93,6 +112,7 @@ void bl_vm_init(void)
     bl_crash_install();
     uint64_t lo, hi;
     main_image_range(&lo, &hi);
+    if (!text_lo || text_hi <= text_lo) bl_fatal("runtime image has no instruction section");
     bl_ptrofs = (lo - LOW_GUARD) & ~(uint64_t)0xFFFF;
     if (getenv("BL_HEAP_TRACE"))
         fprintf(stderr, "[heap] image 0x%llx-0x%llx, guest base 0x%llx\n",
@@ -287,6 +307,37 @@ int bl_guest_heap_has(uint32_t addr, uint32_t len)
     return has;
 }
 
+int bl_guest_callable(uint32_t fn)
+{
+    return bl_arm64_target_ok(bl_ptrofs, fn, text_lo, text_hi);
+}
+
+int bl_guest_readable(uint32_t addr, uint32_t len)
+{
+    if (!addr || !len || (uint64_t)addr + len > UINT32_MAX + 1ull) return 0;
+    uint64_t start = bl_ptrofs + addr, end = start + len;
+    if (start < text_hi && end > text_lo) return 0;
+    for (unsigned i = 0; i < ndata_ranges; ++i)
+        if (start >= data_ranges[i].lo && end <= data_ranges[i].hi) return 1;
+    return bl_guest_heap_has(addr, len);
+}
+
+uint32_t bl_guest_read32(uint32_t addr)
+{
+    uint32_t v = 0;
+    if (bl_guest_readable(addr, 4)) memcpy(&v, bl_g2h(addr), 4);
+    return v;
+}
+
+uint32_t bl_guest_vfunc(uint32_t object, uint32_t offset)
+{
+    if (!object || (object & 3)) return 0;
+    uint32_t table = bl_guest_read32(object);
+    if (!table || (table & 3) || offset > UINT32_MAX - table) return 0;
+    uint32_t fn = bl_guest_read32(table + offset);
+    return bl_guest_callable(fn) ? fn : 0;
+}
+
 static uint32_t bl_guest_realloc_unlocked(uint32_t addr, uint32_t size)
 {
     if (!addr) return bl_guest_malloc_unlocked(size);
@@ -403,6 +454,8 @@ extern void c_bl_guest_invoke(void *cpu);
 #define MAX_INVOCATIONS 256
 struct invocation {
     uint32_t expect;  // guest esp once the call has returned
+    uint32_t fn, object;
+    uintptr_t caller;
     jmp_buf jb;
 };
 static _Thread_local struct invocation invocations[MAX_INVOCATIONS];
@@ -412,7 +465,15 @@ uint32_t bl_call_guest(void *vcpu, uint32_t fn, enum bl_callconv conv, uint32_t 
                        const uint32_t *args)
 {
     _cpu *cpu = vcpu;
-    if (fn == 0) bl_fatal("call to guest address 0");
+    uintptr_t caller = (uintptr_t)__builtin_return_address(0);
+    if (!bl_guest_callable(fn)) {
+        Dl_info info = {0};
+        dladdr((void *)caller, &info);
+        bl_fatal("invalid guest callback fn=%08x this=%08x caller=%s+0x%llx image+0x%llx",
+                 fn, this_ptr, info.dli_sname ? info.dli_sname : "?",
+                 (unsigned long long)(caller - (uintptr_t)info.dli_saddr),
+                 (unsigned long long)(caller - (uintptr_t)info.dli_fbase));
+    }
     for (int i = nargs - 1; i >= 0; i--) {
         esp -= 4;
         *(uint32_t *)bl_g2h(esp) = args[i];
@@ -423,6 +484,7 @@ uint32_t bl_call_guest(void *vcpu, uint32_t fn, enum bl_callconv conv, uint32_t 
     if (ninvocations == MAX_INVOCATIONS) bl_fatal("guest calls nested too deeply");
     struct invocation *self = &invocations[ninvocations++];
     self->expect = expect;
+    self->fn = fn; self->object = this_ptr; self->caller = caller;
     if (!_setjmp(self->jb)) {
         c_bl_guest_invoke(cpu);
         if (esp != expect) {
@@ -464,6 +526,16 @@ void bl_vm_describe(void)
     fprintf(stderr, "  guest heap %d ranges, %llu/%llu MiB high-water, %llu MiB live blocks\n",
             narenas, (unsigned long long)(used >> 20), (unsigned long long)(total >> 20),
             (unsigned long long)(atomic_load_explicit(&live_class_bytes, memory_order_relaxed) >> 20));
+    for (int i = ninvocations - 1; i >= 0 && i >= ninvocations - 12; --i) {
+        const struct invocation *call = &invocations[i];
+        Dl_info info = {0}, target = {0};
+        dladdr((void *)call->caller, &info);
+        dladdr(bl_g2h(call->fn), &target);
+        fprintf(stderr, "  [guest-call %d] fn=%08x %s this=%08x caller=%s image+0x%llx\n",
+                i, call->fn, target.dli_sname ? target.dli_sname : "?", call->object,
+                info.dli_sname ? info.dli_sname : "?",
+                (unsigned long long)(call->caller - (uintptr_t)info.dli_fbase));
+    }
     if (cpu)
         fprintf(stderr, "  thread stack 0x%08x-0x%08x esp 0x%08x\n", bl_h2g(cpu->stack_bottom),
                 bl_h2g(cpu->stack_top), esp);
