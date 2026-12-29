@@ -1,20 +1,27 @@
 // MSVC printf formatting with the argument list in guest memory, and the printf
 // family imports built on it (msvcrt _vsnprintf/sprintf, user32 wvsprintfA).
 #include <stdarg.h>
+#include <limits.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "bl_win32.h"
+#ifndef BL_FORMAT_UNIT
 #include "llasm_cpu.h"
+#endif
 
 struct out {
     char *buf;
     size_t cap, len;
+    int failed;
 };
 
 static void put(struct out *o, const char *s, size_t n)
 {
+    if (o->failed) return;
+    if (n > (size_t)INT_MAX - o->len) { o->failed = 1; return; }
     if (o->len < o->cap) {
         size_t room = o->cap - o->len;
         memcpy(o->buf + o->len, s, n < room ? n : room);
@@ -24,7 +31,8 @@ static void put(struct out *o, const char *s, size_t n)
 
 static uint32_t arg32(uint32_t *ap)
 {
-    uint32_t v = *(uint32_t *)bl_g2h(*ap);
+    uint32_t v;
+    memcpy(&v, bl_g2h(*ap), 4);
     *ap += 4;
     return v;
 }
@@ -45,11 +53,25 @@ static void emit(struct out *o, const char *spec, ...)
     va_start(ap, spec);
     va_copy(ap2, ap);
     int n = vsnprintf(tmp, sizeof tmp, spec, ap);
-    if (n >= (int)sizeof tmp) {
-        char *big = malloc((size_t)n + 1);
-        vsnprintf(big, (size_t)n + 1, spec, ap2);
-        put(o, big, (size_t)n);
-        free(big);
+    if (n < 0 || o->failed || (size_t)n > (size_t)INT_MAX - o->len) {
+        o->failed = 1;
+    } else if (n >= (int)sizeof tmp) {
+        // Only allocate the part the caller can actually receive. A length
+        // query or a tiny destination must not allocate a huge padded string.
+        size_t room = o->cap > o->len ? o->cap - o->len : 0;
+        size_t keep = (size_t)n < room ? (size_t)n : room;
+        if (keep < sizeof tmp) {
+            put(o, tmp, keep);
+            o->len += (size_t)n - keep;
+        } else {
+            char *big = malloc(keep + 1);
+            if (!big) o->failed = 1;
+            else {
+                if (vsnprintf(big, keep + 1, spec, ap2) != n) o->failed = 1;
+                else { put(o, big, keep); o->len += (size_t)n - keep; }
+                free(big);
+            }
+        }
     } else if (n > 0) {
         put(o, tmp, (size_t)n);
     }
@@ -75,13 +97,13 @@ static int64_t digits(const char **pp)
     return v;
 }
 
-int bl_format(char *outbuf, size_t cap, const char *fmt, uint32_t ap)
+static int format_impl(char *outbuf, size_t cap, const char *fmt, uint32_t ap, int terminate)
 {
-    struct out o = { outbuf, cap, 0 };
+    struct out o = { outbuf, cap, 0, 0 };
     // The host spec is '%', the flags (each once), "*.*", an optional "ll" and the
     // conversion: width and precision go as int arguments, so it stays short.
     char spec[16];
-    while (*fmt) {
+    while (*fmt && !o.failed) {
         const char *pct = strchr(fmt, '%');
         if (!pct) {
             put(&o, fmt, strlen(fmt));
@@ -173,6 +195,7 @@ int bl_format(char *outbuf, size_t cap, const char *fmt, uint32_t ap)
                 size_t len = 0;
                 while (ws[len]) len++;
                 conv_buf = malloc(len + 1);
+                if (!conv_buf) { o.failed = 1; break; }
                 for (size_t i = 0; i < len; i++) conv_buf[i] = ws[i] > 0xff ? '?' : (char)ws[i];
                 conv_buf[len] = 0;
                 str = conv_buf;
@@ -189,7 +212,11 @@ int bl_format(char *outbuf, size_t cap, const char *fmt, uint32_t ap)
         }
         case 'n': {
             uint32_t g = arg32(&ap);
-            if (g) *(int32_t *)bl_g2h(g) = (int32_t)o.len;
+            if (g) {
+                if (wide < 0) { int16_t n = (int16_t)o.len; memcpy(bl_g2h(g), &n, 2); }
+                else if (is64) { int64_t n = (int64_t)o.len; memcpy(bl_g2h(g), &n, 8); }
+                else { int32_t n = (int32_t)o.len; memcpy(bl_g2h(g), &n, 4); }
+            }
             break;
         }
         case '%':
@@ -200,26 +227,36 @@ int bl_format(char *outbuf, size_t cap, const char *fmt, uint32_t ap)
             break;
         }
     }
-    if (cap) outbuf[o.len < cap ? o.len : cap - 1] = 0;
-    return (int)o.len;
+    if (terminate && cap) outbuf[o.len < cap ? o.len : cap - 1] = 0;
+    return o.failed ? -1 : (int)o.len;
 }
 
-// int _vsnprintf(char *buf, size_t count, const char *fmt, va_list args): -1 when
-// the output (without terminator) does not fit; terminated only when it fits.
+int bl_format(char *outbuf, size_t cap, const char *fmt, uint32_t ap)
+{
+    return format_impl(outbuf, cap, fmt, ap, 1);
+}
+
+// Legacy MSVCRT _vsnprintf: on overflow return -1, write exactly count
+// bytes, do not append a terminator. An exact fit returns count without NUL.
 uint32_t bl_msvcrt_vsnprintf_c(uint32_t buf, uint32_t count, uint32_t fmt, uint32_t args)
 {
-    char *tmp = malloc((size_t)count + 1);
-    int n = bl_format(tmp, (size_t)count + 1, bl_g2h(fmt), args);
-    if ((uint32_t)n > count) {
-        memcpy(bl_g2h(buf), tmp, count);
-        n = -1;
-    } else {
-        memcpy(bl_g2h(buf), tmp, (size_t)n + (n < (int)count));
-    }
-    free(tmp);
+    if (!fmt || (count && !buf)) return UINT32_MAX;
+    char *dst = bl_g2h(buf);
+    int n = format_impl(dst, count, bl_g2h(fmt), args, 0);
+    if (n < 0 || (uint32_t)n > count) return UINT32_MAX;
+    if ((uint32_t)n < count) dst[n] = 0;
     return (uint32_t)n;
 }
 
+// sprintf/vsprintf are unbounded in the original ABI; the caller owns the
+// destination capacity. Format once so %n and source reads are not repeated.
+uint32_t bl_msvcrt_vsprintf_c(uint32_t buf, uint32_t fmt, uint32_t args)
+{
+    if (!buf || !fmt) return UINT32_MAX;
+    return (uint32_t)format_impl(bl_g2h(buf), SIZE_MAX, bl_g2h(fmt), args, 1);
+}
+
+#ifndef BL_FORMAT_UNIT
 // Varargs follow the named arguments on the guest stack: the thunk calls with esp
 // at the return address.
 static uint32_t varargs(int named)
@@ -230,11 +267,45 @@ static uint32_t varargs(int named)
 
 uint32_t bl_msvcrt_sprintf_c(uint32_t buf, uint32_t fmt)
 {
-    const char *f = bl_g2h(fmt);
-    uint32_t ap = varargs(2);
-    int n = bl_format(NULL, 0, f, ap);
-    return (uint32_t)bl_format(bl_g2h(buf), (size_t)n + 1, f, ap);
+    return bl_msvcrt_vsprintf_c(buf, fmt, varargs(2));
 }
+
+// Called by the Python-specific LLASM cdecl entry points, not by host varargs.
+static void python_format_note(void)
+{
+    static atomic_flag reported = ATOMIC_FLAG_INIT;
+    if (!atomic_flag_test_and_set_explicit(&reported, memory_order_relaxed))
+        fprintf(stderr, "[python] native MSVCRT string formatting active\n");
+}
+
+void bl_python_sprintf_c(_cpu *cpu)
+{
+    python_format_note();
+    uint32_t a[2]; memcpy(a, bl_g2h(esp + 4), sizeof a);
+    eax = bl_msvcrt_vsprintf_c(a[0], a[1], esp + 12);
+}
+
+void bl_python_vsprintf_c(_cpu *cpu)
+{
+    python_format_note();
+    uint32_t a[3]; memcpy(a, bl_g2h(esp + 4), sizeof a);
+    eax = bl_msvcrt_vsprintf_c(a[0], a[1], a[2]);
+}
+
+void bl_python_snprintf_c(_cpu *cpu)
+{
+    python_format_note();
+    uint32_t a[3]; memcpy(a, bl_g2h(esp + 4), sizeof a);
+    eax = bl_msvcrt_vsnprintf_c(a[0], a[1], a[2], esp + 16);
+}
+
+void bl_python_vsnprintf_c(_cpu *cpu)
+{
+    python_format_note();
+    uint32_t a[4]; memcpy(a, bl_g2h(esp + 4), sizeof a);
+    eax = bl_msvcrt_vsnprintf_c(a[0], a[1], a[2], a[3]);
+}
+#endif
 
 // wvsprintfA: output limited to 1024 bytes including the terminator.
 uint32_t bl_u32_wvsprintfA_c(uint32_t buf, uint32_t fmt, uint32_t args)

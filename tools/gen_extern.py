@@ -32,6 +32,24 @@ IMPORTED_DATA = {
 
 TOKEN_SEP = r"[\s,\[\]+()]"
 
+# Python 2.1's numeric/string formatting uses the old MSVCRT formatter,
+# including its indirect floating-point conversion dispatch. Native guest-ABI
+# bridges avoid translating that internal dispatch without changing other CRT
+# consumers (FILE*, allocation, locale state etc. remain in the original CRT).
+PYTHON_FORMAT_IMPORTS = {
+    "sprintf": "bl_python_sprintf",
+    "vsprintf": "bl_python_vsprintf",
+    "_snprintf": "bl_python_snprintf",
+    "_vsnprintf": "bl_python_vsnprintf",
+}
+
+
+def python_format_import(module, dll, name):
+    if module == "vampire_python21" and dll.lower() == "msvcrt.dll":
+        return PYTHON_FORMAT_IMPORTS.get(name)
+    return None
+
+
 
 def encode(name):
     """Injective map of a PE symbol name to [A-Za-z0-9_]+."""
@@ -181,7 +199,11 @@ def main():
     imported_data = set()
     for dll, name in imports:
         owner = recompiled.get(dll.split(".")[0].lower())
-        if owner:
+        native = python_format_import(module, dll, name)
+        if native:
+            rename[name] = native
+            print(f"Python CRT: {dll}!{name} -> {native}")
+        elif owner:
             rename[name] = f"{owner}_{encode(name)}"
         elif name in IMPORTED_DATA:
             rename[name] = f"imp_{encode(name)}"
