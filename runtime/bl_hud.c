@@ -264,12 +264,13 @@ void bl_hud_Discipline(_cpu *cpu)
     uint32_t sa = eax, sc = ecx, sd = edx, panel = esi, player = player_now(cpu);
     int id = player ? (int)field(player, 0x14d8) : -1;
     double a = fmin(gothic_ffield(panel, 0x198) / 255.0, 1);
-    if (id >= 0 && id != NO_DISCIPLINE && a > 0) {
+    if (id >= 0 && id < 17 && id != NO_DISCIPLINE && a > 0 && sprites_global) {
         if (!name) name = bl_guest_calloc(1, 32);
+        if (!name) { eax = sa, ecx = sc, edx = sd; return; }
         snprintf((char *)bl_g2h(name), 32, "discipline_unsel_%d", id);
         uint32_t entry = gothic_call(cpu, bl_h2g(client_HudSprite), sprites_global, 1, &name);
-        uint32_t sprite = entry ? field(entry, 0x84) : 0;
-        if (sprite) {
+        uint32_t sprite = entry && entry <= UINT32_MAX - 0x84 ? bl_guest_read32(entry + 0x84) : 0;
+        if (sprite && bl_guest_heap_has(sprite, 0x18)) {
             uint32_t *th = (uint32_t *)bl_g2h(sprite + 0x14), keep = *th;
             *th = SYMBOL_TEXELS_H;  // the symbol, without the name under it
             int w, h;

@@ -96,10 +96,13 @@ void bl_import_trace_c(uint32_t id, uint32_t sp)
 // among them resolve (nm) to loc_<original VA>+0. Offsets are from the load address.
 void bl_guest_backtrace(uint32_t sp)
 {
+    uint32_t bl_vm_stack_words(uint32_t sp);
+    uint32_t count = bl_vm_stack_words(sp);
+    if (count > 2048) count = 2048;
     const uint32_t *s = bl_g2h(sp);
-    Dl_info self;
-    dladdr((const void *)bl_guest_backtrace, &self);
-    for (uint32_t i = 0; i < 2048; i++) {
+    Dl_info self = {0};
+    if (!count || !dladdr((const void *)bl_guest_backtrace, &self)) return;
+    for (uint32_t i = 0; i < count; i++) {
         Dl_info info;
         if (dladdr(bl_g2h(s[i]), &info) && info.dli_fbase == self.dli_fbase)
             fprintf(stderr, "[bt] esp=%x +%lx\n", 4 * i, (unsigned long)((uintptr_t)bl_g2h(s[i]) - (uintptr_t)info.dli_fbase));

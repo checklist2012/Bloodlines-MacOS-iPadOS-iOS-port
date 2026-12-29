@@ -77,6 +77,8 @@ The runtime automatically launches Unofficial Patch if its directory is present.
 
 Metal resource retention is bounded. The desktop visual effects remain enabled. Tune `BL_GPU_CACHE_FRAMES` (64–600) and `BL_GPU_SPARE_LIMIT` (16–64) if needed. These are experimental performance settings, not measured FPS guarantees. Other controls and effects are documented in the technical reference.
 
+The first-person body is an experimental Gameplay option, disabled by default for stability; enable it manually after testing.
+
 ## Development
 
 - [macOS technical reference and graphics options](docs/MACOS-REFERENCE.md)

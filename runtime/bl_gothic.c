@@ -35,7 +35,14 @@ uint32_t gothic_call(void *cpu, uint32_t fn, uint32_t self, int n, const uint32_
 
 uint32_t gothic_scall(void *cpu, uint32_t s, uint32_t slot, int n, const uint32_t *a)
 {
-    return bl_call_guest(cpu, gothic_field(gothic_field(s, 0), slot), BL_THISCALL, s, n, a);
+    uint32_t fn = bl_guest_vfunc(s, slot);
+    if (!fn) {
+        static int reported;
+        if (!reported) fprintf(stderr, "[gothic] unavailable surface callback object=%08x slot=%x\n", s, slot);
+        reported = 1;
+        return 0;
+    }
+    return bl_call_guest(cpu, fn, BL_THISCALL, s, n, a);
 }
 
 static uint32_t buffer(void)
@@ -58,9 +65,16 @@ void gothic_rect(void *cpu, uint32_t s, int x0, int y0, int x1, int y1)
 
 void gothic_screen(void *cpu, uint32_t s, int *w, int *h)
 {
-    uint32_t b = buffer(), a[2] = { b, b + 4 };
-    gothic_scall(cpu, s, S_SCREEN_SIZE, 2, a);
-    *w = (int)gothic_field(b, 0), *h = (int)gothic_field(b, 4);
+    *w = 640; *h = 480;
+    uint32_t b = buffer(), fn = bl_guest_vfunc(s, S_SCREEN_SIZE);
+    if (!b || !fn) return;
+    uint32_t a[2] = { b, b + 4 };
+    memset(bl_g2h(b), 0, 8);
+    bl_call_guest(cpu, fn, BL_THISCALL, s, 2, a);
+    int width = (int)gothic_field(b, 0), height = (int)gothic_field(b, 4);
+    if (width > 0 && height > 0 && width <= 16384 && height <= 16384) {
+        *w = width; *h = height;
+    }
 }
 
 // Each face's ascent + descent per em, set when the fonts are registered.
@@ -116,6 +130,7 @@ uint32_t gothic_face_font(void *cpu, uint32_t s, int face, double em)
     for (int i = 0; i < count; i++)
         if (keys[i] == key) return fonts[i];
     uint32_t f = gothic_scall(cpu, s, S_CREATE_FONT, 0, NULL);
+    if (!f) return 0;
     uint32_t a[8] = { f, names[face], tall, 400, 0, 0, 0xff, 1 };  // flags, characters 0-255, kept
     gothic_scall(cpu, s, S_ADD_GLYPHS, 8, a);
     int i = count < 32 ? count++ : 31;  // a screen has a handful of sizes
@@ -142,6 +157,7 @@ void gothic_text(void *cpu, uint32_t s, uint32_t font, const char *str, int x, i
                  double a)
 {
     uint32_t buf = buffer(), c[4] = { r, g, b, (uint32_t)lround(gothic_clamp01(a) * 255) };
+    if (!buf || !font) return;
     gothic_scall(cpu, s, S_TEXT_FONT, 1, &font);
     gothic_scall(cpu, s, S_TEXT_COLOR, 4, c);
     if (!track) {

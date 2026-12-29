@@ -31,6 +31,13 @@ int bl_guest_fits(uint32_t addr, uint32_t size);
 // Whether [addr, addr + len) lies in the part of the guest heap handed out so far.
 int bl_guest_heap_has(uint32_t addr, uint32_t len);
 
+// Checked reads for optional native compatibility hooks. Never interpret
+// translated instructions as object/vtable data.
+int bl_guest_callable(uint32_t fn);
+int bl_guest_readable(uint32_t addr, uint32_t len);
+uint32_t bl_guest_read32(uint32_t addr);
+uint32_t bl_guest_vfunc(uint32_t object, uint32_t offset);
+
 // Guest string helpers.
 uint32_t bl_guest_strdup(const char *s);
 
