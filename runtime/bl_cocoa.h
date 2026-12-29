@@ -36,7 +36,7 @@ void bl_cocoa_script_input(unsigned long frame, uint32_t hwnd);  // BL_CLICKS
 void bl_combat_capture(int captured);
 void bl_combat_world(int world);
 void bl_combat_reset(void);
-int bl_combat_route(int button,int down);
+void bl_combat_mouse(int button,int down);
 void bl_combat_feed(int down);
 void bl_combat_flush(void);
 

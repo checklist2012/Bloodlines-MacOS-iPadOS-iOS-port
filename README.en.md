@@ -33,7 +33,7 @@ Gameplay recorded on macOS.
 **[Download Bloodlines.app.zip for macOS (Proton Drive) →](https://drive.proton.me/urls/RRGGKYT740#GKRhJKVk12dt)**
 
 1. Download `Bloodlines.app.zip` for Apple Silicon Mac.
-2. Extract the application and move it to Applications.
+2. Extract the archive in Downloads and launch `Bloodlines.app` directly from that folder in Finder. Do not move it to Applications or launch an older copy from Launchpad: the fixes may not work.
 3. Copy your licensed game files into `~/Library/Application Support/Bloodlines/Game` or select your game folder on first launch.
 
 Prebuilt packages are hosted on Proton Drive, not in GitHub Releases. Use only builds and files you are authorized to use.
@@ -62,7 +62,7 @@ open build/macos/app
 
 This produces `Bloodlines.app` and `Bloodlines.app.zip`. On first launch choose your game folder, or copy your data into `~/Library/Application Support/Bloodlines/Game`. The archive contains privately recompiled game code; do not publish it.
 
-At startup the port repairs MOUSE1 / Fire, MOUSE2 / Alt Fire and F / Feed in a local writable config, including read-only files. Original game files are unchanged. After the one-time bootstrap, Gothic settings use normal game input; menu changes are not overwritten until the next launch. The built-in input recovery also fills missing MOUSE1, MOUSE2 and F action bits in the player command during captured gameplay, while respecting the original input suppression mask. On Mac: `BL_COMBAT_RECOVERY=0` disables this fallback, `BL_REPAIR_COMBAT=0` disables config repair, and `BL_INPUT_TRACE=1` enables extra diagnostics. When updating an older build, retranslate both `client` and `vampire`. For an empty server inventory, the port attempts to restore the normal basic kit once through the game’s inventory methods, without granting extra loot; `BL_INVENTORY_RECOVERY=0` disables the recovery. Actual repairs are logged with `[inventory]`; section counts require `BL_INPUT_TRACE=1`. For Python diagnostics use `BL_PYTHON_TRACE=1` and `BL_PYTHON_PROBE=1`. Selected disciplines use the native activation command with their actual game ID by default; `BL_DISCIPLINE_COMMAND=0` restores the original `+attack2` route. Without a selected discipline, MOUSE2 remains unchanged. Basic inventory recovery waits for the player and item definitions, not a tick counter.
+The port restores default Fire, Alt Fire and Feed bindings in a local config without changing original game files. Gothic settings retain their normal behavior. Basic inventory recovery waits for the player and item definitions; selected disciplines use the native activation command. Version 1.0.2 fixes Python CRT formatting calls. When updating an older build, rebuild `client`, `vampire` and `vampire_python21`. Diagnostics remain available with `BL_INPUT_TRACE=1` and `BL_PYTHON_TRACE=1`.
 
 ## Run
 

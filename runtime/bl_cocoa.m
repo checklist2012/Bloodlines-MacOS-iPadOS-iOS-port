@@ -398,7 +398,7 @@ static uint32_t mouse_wparam(void)
 static void button(int b, int down, uint32_t lp)
 {
     buttons_down = down ? buttons_down | 1 << b : buttons_down & ~(1 << b);
-    if (bl_combat_route(b,down)) return;
+    bl_combat_mouse(b,down);
     bl_input_mouse_button(b, down);
     static const uint32_t flag[3] = {MK_LBUTTON, MK_RBUTTON, MK_MBUTTON};
     static const uint32_t msg[3][2] = {{WM_LBUTTONUP, WM_LBUTTONDOWN}, {WM_RBUTTONUP, WM_RBUTTONDOWN},
