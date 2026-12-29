@@ -105,5 +105,7 @@ uint32_t bl_module_export(uint32_t handle, const char *name);
 // Windows-style formatting with arguments in guest memory (bl_format.c).
 // Returns the length that would have been written; out is always terminated if cap > 0.
 int bl_format(char *out, size_t cap, const char *fmt, uint32_t args);
+uint32_t bl_msvcrt_vsprintf_c(uint32_t buf, uint32_t fmt, uint32_t args);
+uint32_t bl_msvcrt_vsnprintf_c(uint32_t buf, uint32_t count, uint32_t fmt, uint32_t args);
 
 #endif

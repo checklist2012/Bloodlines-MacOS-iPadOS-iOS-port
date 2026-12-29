@@ -51,3 +51,29 @@ proc bl_simd_unreachable public
         call bl_simd_unreachable_c $
         Call_Asm_Return 0
 endp
+
+;; Python-only printf-family bridge. Original x86 cdecl caller cleans the stack.
+funcv bl_python_sprintf_c $
+funcv bl_python_vsprintf_c $
+funcv bl_python_snprintf_c $
+funcv bl_python_vsnprintf_c $
+
+proc bl_python_sprintf public
+        call bl_python_sprintf_c $
+        Call_Asm_Return 0
+endp
+
+proc bl_python_vsprintf public
+        call bl_python_vsprintf_c $
+        Call_Asm_Return 0
+endp
+
+proc bl_python_snprintf public
+        call bl_python_snprintf_c $
+        Call_Asm_Return 0
+endp
+
+proc bl_python_vsnprintf public
+        call bl_python_vsnprintf_c $
+        Call_Asm_Return 0
+endp

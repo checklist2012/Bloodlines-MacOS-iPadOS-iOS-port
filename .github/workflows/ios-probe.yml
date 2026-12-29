@@ -75,6 +75,11 @@ jobs:
             clang -Wall -Wextra -Werror -I runtime "tests/$test.c" -o "$RUNNER_TEMP/$test"
             "$RUNNER_TEMP/$test"
           done
+      - name: Test Python native CRT formatting and import routing
+        run: |
+          clang -std=c11 -Wall -Wextra -Werror -DBL_FORMAT_UNIT -I runtime tests/python_format.c runtime/bl_format.c -o "$RUNNER_TEMP/python-format"
+          "$RUNNER_TEMP/python-format"
+          python3 tests/test_python_format_imports.py
       - name: Test mobile input queue and focus recovery
         run: |
           clang -Wall -Wextra -Werror -I runtime tests/ios_event_queue.c -o "$RUNNER_TEMP/ios-event-queue"
