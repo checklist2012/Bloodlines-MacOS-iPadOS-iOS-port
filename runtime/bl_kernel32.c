@@ -847,7 +847,9 @@ uint32_t bl_k32_FindFirstFileA_c(uint32_t name, uint32_t data)
         *sep = 0;
     else
         snprintf(win, sizeof win, ".");
-    if (!bl_path_to_host(win[0] ? win : "\\", host, sizeof host) || !(f->dir = opendir(host))) {
+    if (!bl_path_to_host(win[0] ? win : "\\", host, sizeof host) ||
+        (!(f->dir = opendir(host)) && (!python_read_path(win[0] ? win : "\\", host, sizeof host) ||
+                                       !(f->dir = opendir(host))))) {
         free(f);
         bl_set_last_error(BL_ERROR_PATH_NOT_FOUND);
         return BL_INVALID_HANDLE;

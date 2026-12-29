@@ -85,6 +85,7 @@ static void find_globals(void *cpu)
 static uint32_t player_now(void *cpu)
 {
     find_globals(cpu);
+    if (!player_global) return 0;
     uint32_t p = field(player_global, 0);
     return p && !(p & 3) && bl_guest_heap_has(p, PLAYER_SIZE) ? p : 0;
 }
@@ -99,6 +100,13 @@ static void cover(void *cpu, uint32_t panel, int w, int h)
     uint32_t p[2] = { 0, 0 }, s[2] = { (uint32_t)w, (uint32_t)h };
     gothic_call(cpu, bl_h2g(client_PanelSetPos), panel, 2, p);
     gothic_call(cpu, bl_h2g(client_PanelSetSize), panel, 2, s);
+}
+
+// The replicated selection is the actual game stat ID, not the HUD group index.
+int bl_client_selected_discipline(void *cpu)
+{
+    uint32_t p = player_now(cpu);
+    return p ? (int32_t)field(p, 0x14d8) : -1;
 }
 
 // A glass vial as the mockup drew it, into an image of its own `pad` beyond the glass on

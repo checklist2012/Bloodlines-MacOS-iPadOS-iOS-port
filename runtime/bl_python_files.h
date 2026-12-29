@@ -29,13 +29,16 @@ static inline int bl_python_mod_prefer(const char *root, char *path, size_t cap)
     size_t len=strlen(path);
     int source=len>=3 && !strcasecmp(path+len-3,".py");
     int cached=len>=4 && (!strcasecmp(path+len-4,".pyc") || !strcasecmp(path+len-4,".pyo"));
-    if (!source && !cached) return 0;
+    // Python checks package directories before looking for __init__.py.
+    // Do not redirect arbitrary non-Python files.
     char mod[4096];
     int n=snprintf(mod,sizeof mod,"%s/Unofficial_Patch/python/%s",root,rel+sizeof prefix-1);
     if(n<0 || (size_t)n>=sizeof mod || (size_t)n>=cap || !bl_resolve_path_case(mod,strlen(root))) return 0;
     struct stat st;
     if (!lstat(mod,&st)) {
-        if (!S_ISREG(st.st_mode)) return 0;
+        if (S_ISDIR(st.st_mode)) {
+            if (source || cached) return 0;
+        } else if (!S_ISREG(st.st_mode) || (!source && !cached)) return 0;
     } else {
         if (errno!=ENOENT || !cached) return 0;
         // Redirect the cache probe to its absent UP counterpart so Python
