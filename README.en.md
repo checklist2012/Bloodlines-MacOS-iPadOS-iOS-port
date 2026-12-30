@@ -108,7 +108,7 @@ Copy your game installation as-is; do not rename directories to lower case or cr
 ## 3. Play
 
 - Left side: floating movement joystick; right side: floating look joystick.
-- The 1–4 row above the action panel sends the corresponding number keys. WASD toggles the optional movement buttons. Feed = F, Fire/Alt = mouse buttons, Inv = I.
+- The 1–4 row above the action panel sends the corresponding number keys. Feed = F, Fire/Alt = mouse buttons, Inv = I.
 - Audio is enabled by default. Choose a 30 or 60 FPS cap before Start; 30 is a useful option for consistent frame times on A16.
 - Developer console is enabled by default (`-console`). Tap **~** to toggle it, then **Keys** to type using the iPad keyboard.
 - For character names, terminals or keypads, select the in-game text field first, then tap **Keys**.

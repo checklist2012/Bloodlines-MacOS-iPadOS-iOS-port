@@ -71,13 +71,12 @@ static NSString *find_game_root(NSString *docs) {
 - (void)resetInput;
 - (void)toggleKeyboard;
 - (void)closeKeyboard;
-- (BOOL)movementKey:(NSInteger)key down:(BOOL)down;
 @end
 @implementation BLGameView {
     UITouch *_moveTouch, *_lookTouch, *_menuTouch;
     UIView *_rings[2], *_knobs[2];
     CGPoint _origins[2];
-    unsigned _stickMask, _buttonMask, _sentMask;
+    unsigned _stickMask, _sentMask;
     BOOL _playing;
     UIToolbar *_keyboardBar;
 }
@@ -133,18 +132,11 @@ static NSString *find_game_root(NSString *docs) {
     bl_ios_enqueue_position((uint32_t)(x*w),(uint32_t)(y*h));
 }
 - (void)publishMovement {
-    unsigned mask=_stickMask|_buttonMask;
+    unsigned mask=_stickMask;
     const uint16_t keys[]={kVK_ANSI_A,kVK_ANSI_W,kVK_ANSI_S,kVK_ANSI_D};
     for(unsigned i=0;i<4;i++) if((_sentMask^mask)&(1u<<i))
         bl_ios_enqueue_key(keys[i],(mask>>i)&1);
     _sentMask=mask;
-}
-- (BOOL)movementKey:(NSInteger)key down:(BOOL)down {
-    unsigned bit=key==kVK_ANSI_A?BL_STICK_A:key==kVK_ANSI_W?BL_STICK_W:
-                 key==kVK_ANSI_S?BL_STICK_S:key==kVK_ANSI_D?BL_STICK_D:0;
-    if(!bit)return NO;
-    if(down)_buttonMask|=bit;else _buttonMask&=~bit;
-    [self publishMovement];return YES;
 }
 - (void)showStick:(NSUInteger)i at:(CGPoint)p {
     if(!_rings[i]){
@@ -173,7 +165,7 @@ static NSString *find_game_root(NSString *docs) {
     if(_menuTouch)bl_ios_enqueue_button(0,0);
     _menuTouch=nil;_moveTouch=nil;_lookTouch=nil;
     _rings[0].hidden=YES;_rings[1].hidden=YES;
-    _stickMask=_buttonMask=0;[self publishMovement];bl_ios_set_look(0,0);
+    _stickMask=0;[self publishMovement];bl_ios_set_look(0,0);
 }
 - (void)syncInputMode {
     BOOL playing=bl_ios_active()&&bl_ios_captured()&&!self.isFirstResponder;
@@ -227,7 +219,7 @@ static NSString *find_game_root(NSString *docs) {
     UIButton *_shareLog;
     UIView *_controls;
     CADisplayLink *_layoutTimer;
-    BOOL _started, _showWASD;
+    BOOL _started;
     CGRect _controlBounds;
     NSTimeInterval _nextMemoryLog;
 }
@@ -337,23 +329,14 @@ static NSString *find_game_root(NSString *docs) {
     [self relayout];_layoutTimer.paused=NO;
 }
 - (void)keyboardToggle:(UIButton*)sender { (void)sender;[_game toggleKeyboard]; }
-- (void)down:(UIButton*)b { if([_game movementKey:b.tag down:YES])return; if(b.tag>=1000)bl_ios_enqueue_button((int)b.tag-1000,1);else bl_ios_enqueue_key((uint16_t)b.tag,1); }
-- (void)up:(UIButton*)b { if([_game movementKey:b.tag down:NO])return; if(b.tag>=1000)bl_ios_enqueue_button((int)b.tag-1000,0);else bl_ios_enqueue_key((uint16_t)b.tag,0); }
+- (void)down:(UIButton*)b { if(b.tag>=1000)bl_ios_enqueue_button((int)b.tag-1000,1);else bl_ios_enqueue_key((uint16_t)b.tag,1); }
+- (void)up:(UIButton*)b { if(b.tag>=1000)bl_ios_enqueue_button((int)b.tag-1000,0);else bl_ios_enqueue_key((uint16_t)b.tag,0); }
 - (UIButton*)control:(NSString*)title tag:(NSInteger)tag {
     UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];b.tag=tag;[b setTitle:title forState:UIControlStateNormal];
     b.backgroundColor=[UIColor colorWithWhite:0 alpha:.55];b.layer.cornerRadius=9;b.tintColor=UIColor.whiteColor;
     [b addTarget:self action:@selector(down:) forControlEvents:UIControlEventTouchDown];
     [b addTarget:self action:@selector(up:) forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];
     return b;
-}
-- (void)toggleWASD:(UIButton*)sender {
-    _showWASD=!_showWASD;
-    for(NSUInteger i=0;i<4;i++){
-        UIButton *b=(UIButton*)_controls.subviews[i];
-        if(!_showWASD)[_game movementKey:b.tag down:NO];
-        b.hidden=!_showWASD;
-    }
-    sender.alpha=_showWASD?1:.6;
 }
 - (void)relayout {
     if(!_game)return;
@@ -375,23 +358,21 @@ static NSString *find_game_root(NSString *docs) {
     }
     if(CGRectEqualToRect(_controlBounds,bounds))return;
     _controlBounds=bounds;_controls.frame=bounds;
-    static const int positions[][2]={{0,1},{1,0},{1,1},{2,1},{0,0},{1,0},{2,0},
+    static const int positions[][2]={{0,0},{1,0},{2,0},
         {0,1},{1,1},{2,1},{0,2},{1,2},{2,2},{0,3}};
     UIEdgeInsets insets=self.view.safeAreaInsets;
     CGFloat usableH=MAX(1,bounds.size.height-insets.top-insets.bottom);
     CGFloat pad=usableH<420?10:22,gap=usableH<420?4:6;
     CGFloat size=MAX(32,MIN(48,(usableH-2*pad-44)/5-gap));
-    CGFloat leftEdge=insets.left+pad,rightEdge=bounds.size.width-insets.right-pad;
+    CGFloat rightEdge=bounds.size.width-insets.right-pad;
     CGFloat topEdge=insets.top+pad,bottomEdge=bounds.size.height-insets.bottom-pad;
     NSUInteger i=0;
     for(UIView *b in _controls.subviews){
-        if(i==14){b.frame=CGRectMake(leftEdge,topEdge,64,36);i++;continue;}
-        if(i==15){b.frame=CGRectMake(rightEdge-64,topEdge,64,36);i++;continue;}
-        if(i==16){b.frame=CGRectMake(rightEdge-114,topEdge,44,36);i++;continue;}
-        if(i>=17){b.frame=CGRectMake(rightEdge-(21-i)*(size+gap),bottomEdge-5*(size+gap),size,size);i++;continue;}
-        BOOL left=i<4;
-        CGFloat x=left?leftEdge:rightEdge-3*(size+gap);
-        CGFloat y=bottomEdge-(left?2:4)*(size+gap);
+        if(i==10){b.frame=CGRectMake(rightEdge-64,topEdge,64,36);i++;continue;}
+        if(i==11){b.frame=CGRectMake(rightEdge-114,topEdge,44,36);i++;continue;}
+        if(i>=12){b.frame=CGRectMake(rightEdge-(16-i)*(size+gap),bottomEdge-5*(size+gap),size,size);i++;continue;}
+        CGFloat x=rightEdge-3*(size+gap);
+        CGFloat y=bottomEdge-4*(size+gap);
         b.frame=CGRectMake(x+positions[i][0]*(size+gap),y+positions[i][1]*(size+gap),size,size);i++;
     }
 }
@@ -434,17 +415,12 @@ static NSString *find_game_root(NSString *docs) {
     [self.view addSubview:_game];
     // Buttons are direct siblings: blank overlay regions must pass touches through to game.
     _controls=[BLControls new];[self.view addSubview:_controls];
-    NSArray *labels=@[@"A",@"W",@"S",@"D",@"Use",@"Jump",@"Feed",@"Fire",@"Alt",@"Menu",@"Ctrl",@"Reload",@"Tab",@"Inv"];
-    NSInteger ids[]={kVK_ANSI_A,kVK_ANSI_W,kVK_ANSI_S,kVK_ANSI_D,kVK_ANSI_E,kVK_Space,kVK_ANSI_F,1000,1001,kVK_Escape,kVK_Control,kVK_ANSI_R,kVK_Tab,kVK_ANSI_I};
+    NSArray *labels=@[@"Use",@"Jump",@"Feed",@"Fire",@"Alt",@"Menu",@"Ctrl",@"Reload",@"Tab",@"Inv"];
+    NSInteger ids[]={kVK_ANSI_E,kVK_Space,kVK_ANSI_F,1000,1001,kVK_Escape,kVK_Control,kVK_ANSI_R,kVK_Tab,kVK_ANSI_I};
     for(NSUInteger i=0;i<labels.count;i++){
         UIButton *button=[self control:labels[i] tag:ids[i]];
-        button.hidden=i<4;[_controls addSubview:button];
+        [_controls addSubview:button];
     }
-    UIButton *toggle=[UIButton buttonWithType:UIButtonTypeSystem];
-    [toggle setTitle:@"WASD" forState:UIControlStateNormal];toggle.tintColor=UIColor.whiteColor;
-    toggle.backgroundColor=[UIColor colorWithWhite:0 alpha:.55];toggle.layer.cornerRadius=9;toggle.alpha=.6;
-    [toggle addTarget:self action:@selector(toggleWASD:) forControlEvents:UIControlEventTouchUpInside];
-    [_controls addSubview:toggle];
     UIButton *keyboard=[UIButton buttonWithType:UIButtonTypeSystem];
     [keyboard setTitle:@"Keys" forState:UIControlStateNormal];keyboard.tintColor=UIColor.whiteColor;
     keyboard.accessibilityLabel=@"Show or hide iPad keyboard";
